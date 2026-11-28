@@ -1,0 +1,319 @@
+import { finishSteps } from '../internal/cooperative.ts';
+import { decodeTrainRoute, prepareTrainRoutesSteps } from '../codecs/trainRouteSegments.ts';
+
+import type {
+  StationPinyinAliases, StationPinyinByNameMap, StationsByIdMap, RouteResult, TrainRecord, TrainStop,
+} from '../types.ts';
+
+import { getTrainSearchNames, normalizeTrainIdentity } from '../rules/trainIdentity.ts';
+
+import type { PublishedTrainRoutePaths } from '../codecs/trainRouteEncoding.ts';
+
+const MINUTES_PER_DAY = 24 * 60;
+
+/** 发布时刻表的停站；运行时分钟值由规范化函数单独生成。 */
+export type RawTrainStop = {
+  station: string;
+  stationId: string;
+  arrive?: string | number;
+  leave?: string | number;
+  cityName?: string;
+};
+
+export type RawTrainRoute = Omit<RouteResult, 'paths' | 'dists'> & {
+  paths: PublishedTrainRoutePaths | number[];
+  dists?: number[];
+};
+
+export type RawTrainRecord = Partial<Omit<TrainRecord, 'stops' | 'highSpeed' | 'route'>> & {
+  stops?: RawTrainStop[];
+  highSpeed?: number | boolean;
+  route?: RawTrainRoute | null;
+  [key: string]: unknown;
+};
+
+export type RawTrainScheduleMap = Record<string, RawTrainRecord | null | undefined>;
+
+type ClassifiedTrainService = {
+  network: string;
+  highSpeed: 0 | 1;
+  level: string;
+  prefix?: string;
+  filterKeys?: string[];
+  validationMaxSpeedKmh?: number;
+  rolloverMaxSpeedKmh: number;
+};
+
+type TrainServiceClassifier = (
+  name: string,
+  train: RawTrainRecord & { network: string },
+) => ClassifiedTrainService;
+
+interface NormalizeTrainScheduleOptions {
+  warnLog?: (message: string) => void;
+}
+
+/**
+ * 功能：读取发布车次数据中的可选车站拼音索引。
+ * 副作用：无；缺失或非法条目会被忽略。
+ * @param {RawTrainScheduleMap} data
+ * @returns {StationPinyinByNameMap}
+ */
+function normalizeStationPinyinByName(data: RawTrainScheduleMap): StationPinyinByNameMap {
+  const output: StationPinyinByNameMap = new Map();
+  const rawValue = (data as Record<string, unknown>).stationPinyinByName;
+  if (!rawValue || typeof rawValue !== 'object' || Array.isArray(rawValue)) return output;
+
+  Object.entries(rawValue).forEach(([stationName, aliases]) => {
+    if (!aliases || typeof aliases !== 'object' || Array.isArray(aliases)) return;
+    const rawAliases = aliases as Record<string, unknown>;
+    const full = typeof rawAliases.full === 'string' ? rawAliases.full.trim() : '';
+    const initials = typeof rawAliases.initials === 'string' ? rawAliases.initials.trim() : '';
+    if (!stationName.trim() || (!full && !initials)) return;
+    const normalizedAliases: StationPinyinAliases = {};
+    if (full) normalizedAliases.full = full;
+    if (initials) normalizedAliases.initials = initials;
+    output.set(stationName, normalizedAliases);
+  });
+  return output;
+}
+
+/**
+ * 功能：将 1/2 位小时和 2 位分钟的时钟字符串转为当天分钟数，数值分钟保持原值。
+ * 副作用：无；字符串首尾空白会被忽略。
+ * 边界：字符串小时限 0..23、分钟限 0..59；非法格式或非有限数值返回 NaN。
+ * @param {string | number} time
+ * @returns {number}
+ */
+export function timeToMinutes(time: string | number): number {
+  if (typeof time === 'number') return Number.isFinite(time) ? time : NaN;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(time).trim());
+  if (!match) return NaN;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : NaN;
+}
+
+interface ArrivalDayInput {
+  currentDay: number;
+  previousLeave: number;
+  arrivalClock: number;
+  distanceKm: number;
+  maximumSpeedKmh: number;
+}
+
+/**
+ * 功能：求跨午夜到达的最小整数天偏移，保持原速度谓词的浮点边界。
+ * 输入：当前天偏移、前站离开分钟、原始到达分钟、站间距离 km 和跨日限速 km/h。
+ * 输出：不小于当前值的整数天偏移；没有跨日需求时原样返回。
+ * 副作用：无；先计算实数下界，再以原谓词至多向前/后修正一天，不逐日循环。
+ * 边界：非法参数、无法精确表示的整数天偏移或边界修正失败时抛错；不设业务天数上限。
+ */
+export function resolveArrivalDay({ currentDay, previousLeave, arrivalClock, distanceKm, maximumSpeedKmh }: ArrivalDayInput): number {
+  if (!Number.isSafeInteger(currentDay) || currentDay < 0
+    || !Number.isFinite(previousLeave) || !Number.isFinite(arrivalClock)
+    || !Number.isFinite(distanceKm) || distanceKm < 0
+    || !Number.isFinite(maximumSpeedKmh) || maximumSpeedKmh <= 0) {
+    throw new Error('跨午夜时间计算参数无效');
+  }
+  /** 保留旧除法/乘法次序及尚未到达前站时刻的速度哨兵，避免改变临界判断。 */
+  const needsAnotherDay = (day: number): boolean => {
+    const right = arrivalClock + day * MINUTES_PER_DAY;
+    if (!Number.isFinite(right)) throw new Error('跨午夜到达分钟无法表示');
+    if (previousLeave > right) return 3e8 > maximumSpeedKmh;
+    return distanceKm / (right - previousLeave + 2) * 60 > maximumSpeedKmh;
+  };
+  if (!needsAnotherDay(currentDay)) return currentDay;
+  const minimumDuration = Math.max(0, distanceKm / maximumSpeedKmh * 60 - 2);
+  let day = Math.max(currentDay + 1, Math.ceil((previousLeave - arrivalClock + minimumDuration) / MINUTES_PER_DAY));
+  if (!Number.isSafeInteger(day)) throw new Error('跨午夜天偏移无法精确表示');
+  if (needsAnotherDay(day)) day += 1;
+  if (day > currentDay + 1 && !needsAnotherDay(day - 1)) day -= 1;
+  if (!Number.isSafeInteger(day) || needsAnotherDay(day)
+    || (day > currentDay && !needsAnotherDay(day - 1))) {
+    throw new Error('跨午夜时间的浮点边界无法确定');
+  }
+  return day;
+}
+
+/**
+ * 功能：复制停站并将时刻转换为分钟，首末站沿用单边时刻。
+ * 输入：原始停站与用于错误定位的车次 ID。输出：独立的运行时停站数组。
+ * 副作用：无；不修改下载或发布对象。
+ * 边界与异常：缺失或非有限时刻立即抛错，避免进入跨午夜计算后无限循环。
+ */
+function createInitialTrainStops(stops: RawTrainStop[], trainId: string): TrainStop[] {
+  return stops.map((stop, index): TrainStop => {
+    const arriveInput = (index === 0 ? stop.leave : stop.arrive) ?? stop.arrive ?? stop.leave ?? '';
+    const leaveInput = (index === stops.length - 1 ? stop.arrive : stop.leave) ?? stop.leave ?? stop.arrive ?? '';
+    const arrive = timeToMinutes(arriveInput);
+    const leave = timeToMinutes(leaveInput);
+    if (!Number.isFinite(arrive) || !Number.isFinite(leave)) {
+      throw new Error(`车次 ${trainId} 第 ${index + 1} 个停靠点的到发时间无效`);
+    }
+    return {
+      ...stop,
+      arrive,
+      leave,
+    };
+  });
+}
+
+/**
+ * 功能：标准化原始时刻表并建立车次索引。
+ * 副作用：无；train、stops 及分钟值只写入新运行时对象。
+ * @param {RawTrainScheduleMap} data
+ * @param {import('../types.ts').StationsByIdMap} stationsById
+ * @param {(name: string, train: { network: string, type?: string }) => {
+ *   network: string,
+ *   highSpeed: 0 | 1,
+ *   level: string,
+ *   prefix?: string,
+ *   filterKeys?: string[],
+ *   validationMaxSpeedKmh?: number,
+ *   rolloverMaxSpeedKmh: number,
+ * }} classifyTrainService
+ * @param {{ warnLog?: (message: string) => void }} [options]
+ * @returns {{ trainsMap: Map<string, import('../types.ts').TrainRecord>, trainIdsByName: Map<string, string[]>, stationPinyinByName: import('../types.ts').StationPinyinByNameMap }}
+ */
+export type NormalizedTrainScheduleData = {
+  trainsMap: Map<string, TrainRecord>;
+  trainIdsByName: Map<string, string[]>;
+  stationPinyinByName: StationPinyinByNameMap;
+};
+
+export function normalizeTrainScheduleData(
+  data: RawTrainScheduleMap,
+  stationsById: StationsByIdMap,
+  classifyTrainService: TrainServiceClassifier,
+  options: NormalizeTrainScheduleOptions = {},
+): NormalizedTrainScheduleData {
+  return finishSteps(normalizeTrainScheduleSteps(data, stationsById, classifyTrainService, options));
+}
+
+export function* normalizeTrainScheduleSteps(
+  data: RawTrainScheduleMap,
+  stationsById: StationsByIdMap,
+  classifyTrainService: TrainServiceClassifier,
+  options: NormalizeTrainScheduleOptions = {},
+  // 仅内部异步所有权边界使用，普通纯规范化不消费调用方输入。
+  consumeOwnedInput = false,
+): Generator<void, NormalizedTrainScheduleData> {
+  const trainsMap = new Map<string, TrainRecord>();
+  const trainIdsByName = new Map<string, string[]>();
+  const routeReader = yield* prepareTrainRoutesSteps(data || {});
+  const stationPinyinByName = normalizeStationPinyinByName(data);
+
+  for (const trainId of Object.keys(data || {})) {
+    yield;
+    const train = data[trainId];
+    if (!train || typeof train !== 'object') continue;
+    const rawStops = train.stops;
+    if (!Array.isArray(rawStops) || rawStops.length === 0) continue;
+    if (
+      typeof train.id !== 'string'
+      || typeof train.name !== 'string'
+      || typeof train.network !== 'string'
+    ) {
+      throw new Error(`车次 ${trainId} 必须包含 id、name 和 network`);
+    }
+    const identity = normalizeTrainIdentity({
+      id: train.id,
+      name: train.name,
+      network: train.network,
+    });
+    if (train.numberFull !== undefined && (!Array.isArray(train.numberFull)
+      || train.numberFull.length === 0
+      || !Array.from(train.numberFull).every((number) => typeof number === 'string' && Boolean(number.trim())))) {
+      throw new Error(`车次 ${trainId} 的 numberFull 必须为非空车次号数组`);
+    }
+    if (trainId !== identity.id) {
+      throw new Error(`车次字典 key 必须等于 id: ${trainId} !== ${identity.id}`);
+    }
+    rawStops.forEach((stop, index) => {
+      if (
+        !stop
+        || typeof stop !== 'object'
+        || typeof stop.stationId !== 'string'
+        || !stop.stationId.trim()
+        || typeof stop.station !== 'string'
+      ) {
+        throw new Error(`车次 ${trainId} 第 ${index + 1} 个停靠点必须包含 stationId 和 station`);
+      }
+    });
+
+    const service = classifyTrainService(identity.name, { ...train, network: identity.network });
+    if (service.network !== identity.network) {
+      throw new Error(`车次 ${trainId} 的分类网络与身份网络不一致`);
+    }
+    const { route: rawRoute, labelPrefix: _labelPrefix, ...rawTrainFields } = train;
+    const normalizedTrain: TrainRecord = {
+      ...rawTrainFields,
+      ...service,
+      ...identity,
+      ...(train.numberFull ? { numberFull: [...new Set(train.numberFull.map((number) => number.trim()))] } : {}),
+      stops: createInitialTrainStops(rawStops, trainId),
+      ...(rawRoute ? { route: decodeTrainRoute(rawRoute, routeReader, `车次 ${trainId}`) }
+        : rawRoute === null ? { route: null } : {}),
+    };
+    trainsMap.set(trainId, normalizedTrain);
+    getTrainSearchNames(normalizedTrain.name, normalizedTrain.numberFull).forEach((name) => {
+      const trainIds = trainIdsByName.get(name) || [];
+      if (!trainIds.includes(trainId)) trainIds.push(trainId);
+      trainIdsByName.set(name, trainIds);
+    });
+
+    let skip = false;
+    for (let i = 0; i < normalizedTrain.stops.length; i++) {
+      const stop = normalizedTrain.stops[i]!;
+      const station = stationsById.get(stop.stationId);
+      if (!station) {
+        options.warnLog?.(`车次 ${trainId} 的站点 ${stop.stationId} 未在 stationsById 中找到`);
+        skip = true;
+        continue;
+      }
+      if (!Array.isArray(station.pos) || station.pos.length < 2
+        || !Number.isFinite(station.pos[0]) || !Number.isFinite(station.pos[1])) {
+        throw new Error(`车次 ${trainId} 的站点 ${stop.stationId} 坐标无效`);
+      }
+      stop.station = station.name;
+    }
+    // 路线与停站已完整重建，不同时保留整张原始克隆和规范化结果；扩展字段的引用不改变。
+    if (consumeOwnedInput) data[trainId] = undefined;
+    if (skip) continue;
+    const rolloverMaxSpeedKmh = normalizedTrain.rolloverMaxSpeedKmh;
+    if (typeof rolloverMaxSpeedKmh !== 'number' || !Number.isFinite(rolloverMaxSpeedKmh) || rolloverMaxSpeedKmh <= 0) {
+      throw new Error(`车次 ${trainId} 缺少有效的跨午夜速度上限`);
+    }
+
+    let dayId = 0;
+    for (let i = 0; i < normalizedTrain.stops.length; i++) {
+      const stop = normalizedTrain.stops[i]!;
+      let arrive = stop.arrive;
+      let leave = stop.leave;
+
+      if (i > 0) {
+        const previousStop = normalizedTrain.stops[i - 1]!;
+        const p1 = stationsById.get(previousStop.stationId)!.pos;
+        const p2 = stationsById.get(stop.stationId)!.pos;
+        const dist = Math.sqrt(Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2)) / 1000;
+        if (!Number.isFinite(dist)) throw new Error(`车次 ${trainId} 的停站间距离无效`);
+        try {
+          dayId = resolveArrivalDay({ currentDay: dayId, previousLeave: previousStop.leave,
+            arrivalClock: arrive, distanceKm: dist, maximumSpeedKmh: rolloverMaxSpeedKmh });
+        } catch (cause) {
+          throw new Error(`车次 ${trainId} 第 ${i + 1} 个停靠点的跨午夜时间计算无效`, { cause });
+        }
+      }
+      stop.arrive = arrive + dayId * MINUTES_PER_DAY;
+      if (arrive > leave) dayId += 1;
+      stop.leave = leave + dayId * MINUTES_PER_DAY;
+    }
+  }
+
+  return {
+    trainsMap,
+    trainIdsByName,
+    stationPinyinByName,
+  };
+}

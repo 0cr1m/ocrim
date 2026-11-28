@@ -1,0 +1,58 @@
+/* 车站、随机车次与中转共用的多选筛选按钮。 */
+.filter-btn-circle,
+.filter-btn-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1px solid #e5e7eb;
+  background: white;
+  color: #6b7280;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+
+.filter-btn-circle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 11px;
+}
+
+.filter-btn-pill {
+  min-height: 26px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.filter-btn-circle.active,
+.filter-btn-pill.active {
+  border-color: #3b82f6;
+  background: #3b82f6;
+  color: white;
+  box-shadow: 0 2px 6px rgba(59, 130, 246, 0.3);
+}
+
+.filter-btn-circle:hover,
+.filter-btn-pill:hover {
+  border-color: #93c5fd;
+}
+
+.filter-btn-circle:focus-visible,
+.filter-btn-pill:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+@media (max-width: 359px) {
+  .filter-btn-circle {
+    width: 22px;
+    height: 22px;
+  }
+}

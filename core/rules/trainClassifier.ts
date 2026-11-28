@@ -1,0 +1,157 @@
+import type { RailSystemProfile } from './railSystemProfile.ts';
+
+export interface TrainClassifierInput {
+  readonly network: string;
+  readonly type?: string;
+}
+
+interface TrainFilterItemLike {
+  readonly active: boolean;
+  readonly label?: string;
+}
+
+type TrainFilterMapLike = Readonly<Record<string, TrainFilterItemLike>>;
+
+export interface ClassifiedTrainLike {
+  readonly network?: string;
+  readonly level?: string;
+  readonly prefix?: string;
+  readonly filterKeys?: readonly string[];
+}
+
+export interface TrainServiceClass {
+  network: string;
+  highSpeed: 0 | 1;
+  level: string;
+  prefix?: string;
+  filterKeys: string[];
+  validationMaxSpeedKmh: number;
+  rolloverMaxSpeedKmh: number;
+}
+
+function uniqueFilterKeys(...keys: Array<string | undefined>): string[] {
+  return [...new Set(keys.filter((key): key is string => Boolean(key)))];
+}
+
+/**
+ * 功能：根据车次展示名和系统服务目录推断标准化服务属性。
+ * 副作用：无。
+ */
+export function classifyTrainService(
+  trainName: string,
+  train: TrainClassifierInput,
+  profile: RailSystemProfile,
+): TrainServiceClass {
+  const code0 = trainName.split('/')[0] || '';
+  const typeText = String(train?.type || '');
+  const serviceCatalog = profile.trainServices;
+
+  for (const networkRule of serviceCatalog.networks) {
+    if (train.network !== networkRule.network) continue;
+    const typeLevelRule = networkRule.typeLevelRules?.find((rule) =>
+      rule.includes.some((keyword) => typeText.includes(keyword))
+    );
+    const level = typeLevelRule?.level || networkRule.defaultLevel;
+    return {
+      network: networkRule.network,
+      highSpeed: networkRule.highSpeed,
+      level,
+      filterKeys: uniqueFilterKeys(networkRule.network, level),
+      validationMaxSpeedKmh: networkRule.validationMaxSpeedKmh,
+      rolloverMaxSpeedKmh: networkRule.rolloverMaxSpeedKmh,
+    };
+  }
+
+  const defaultNetwork = serviceCatalog.defaultNetwork;
+  if (train.network !== defaultNetwork.network) {
+    throw new Error(`未配置的车次网络: ${train.network}`);
+  }
+  const candidatePrefix = code0.charAt(0);
+  const prefixRule = defaultNetwork.prefixRules[candidatePrefix];
+  const prefix = prefixRule ? candidatePrefix : defaultNetwork.fallbackPrefix;
+  let level = prefixRule?.level || defaultNetwork.defaultLevel;
+
+  if (
+    prefixRule?.numericAtLeast !== undefined
+    && prefixRule.numericAtLeastLevel
+  ) {
+    const number = Number.parseInt(code0.slice(1), 10);
+    if (Number.isFinite(number) && number >= prefixRule.numericAtLeast) {
+      level = prefixRule.numericAtLeastLevel;
+    }
+  }
+
+  const highSpeed = defaultNetwork.highSpeedLevels.includes(level) ? 1 : 0;
+  return {
+    network: defaultNetwork.network,
+    highSpeed,
+    level,
+    prefix,
+    filterKeys: uniqueFilterKeys(defaultNetwork.network, prefix, level),
+    validationMaxSpeedKmh: highSpeed
+      ? defaultNetwork.validationMaxSpeedKmh.highSpeed
+      : defaultNetwork.validationMaxSpeedKmh.conventional,
+    rolloverMaxSpeedKmh: highSpeed
+      ? defaultNetwork.rolloverMaxSpeedKmh.highSpeed
+      : defaultNetwork.rolloverMaxSpeedKmh.conventional,
+  };
+}
+
+/**
+ * 功能：读取列车标准化后的全部筛选键；旧数据缺少 filterKeys 时按标准字段补全。
+ * 副作用：无。
+ */
+export function getTrainServiceFilterKeys(train: ClassifiedTrainLike): string[] {
+  if (Array.isArray(train.filterKeys) && train.filterKeys.length > 0) {
+    return uniqueFilterKeys(...train.filterKeys);
+  }
+  return uniqueFilterKeys(train.network, train.prefix, train.level);
+}
+
+/**
+ * 功能：用标准化筛选键判断列车是否通过当前筛选器。
+ * 说明：筛选器未包含的维度不参与判断，可同时服务于基础筛选和含网络筛选。
+ * 副作用：无。
+ */
+export function matchesTrainServiceFilter(
+  train: ClassifiedTrainLike,
+  filterMap: TrainFilterMapLike,
+): boolean {
+  const filterKeys = getTrainServiceFilterKeys(train);
+  if (filterKeys.length === 0) return false;
+  return filterKeys.every((key) =>
+    filterMap[key] === undefined || filterMap[key]?.active === true
+  );
+}
+
+/**
+ * 功能：按当前系统服务目录校验车次展示名。
+ * 副作用：无。
+ */
+export function isValidTrainServiceName(
+  trainName: string,
+  profile: RailSystemProfile,
+): boolean {
+  return new RegExp(profile.trainServices.codePattern).test(trainName);
+}
+
+/**
+ * 功能：校验车次展示名或由 network/name 组成的内部唯一引用。
+ * 边界：只接受当前服务目录中声明的网络，不接受旧式展示前缀。
+ * 副作用：无。
+ */
+export function isValidTrainReference(
+  reference: string,
+  profile: RailSystemProfile,
+): boolean {
+  if (isValidTrainServiceName(reference, profile)) return true;
+  const separatorIndex = reference.indexOf(':');
+  if (separatorIndex <= 0) return false;
+  const network = reference.slice(0, separatorIndex);
+  const name = reference.slice(separatorIndex + 1);
+  const networkIds = new Set([
+    profile.trainServices.defaultNetwork.network,
+    ...profile.trainServices.networks.map((rule) => rule.network),
+  ]);
+  return networkIds.has(network) && isValidTrainServiceName(name, profile);
+}

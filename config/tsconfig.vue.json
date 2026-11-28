@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rewriteRelativeImportExtensions": false
+  },
+  "include": [
+    "../src/**/*.ts",
+    "../src/**/*.vue"
+  ]
+}

@@ -1,0 +1,25 @@
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: '0 20 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Setup npm
+        run: npm install --global npm@10.9.8 --no-audit --no-fund
+      - name: Check locked dependencies for known vulnerabilities
+        run: npm audit --package-lock-only --audit-level=high

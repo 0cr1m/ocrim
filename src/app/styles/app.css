@@ -1,0 +1,486 @@
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app,
+#container {
+  touch-action: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  height: 100vh;
+  height: 100dvh;
+}
+
+#container {
+  display: flex;
+  flex: 1 0 auto;
+  overflow-x: hidden;
+  /* 使地图和信息栏占满整个屏幕 */
+}
+
+#map-container {
+  flex: 1 0 auto;
+  position: relative;
+}
+
+#map {
+  height: 100%;
+  width: 100%;
+}
+
+.loading-sources-button {
+  margin-top: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.loading-sources-button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* 信息卡仍打开时，用柔化的宽轮廓保留刚刚查看过的线路上下文。 */
+.ocrim-route-context-layer canvas {
+  filter: blur(2.25px);
+}
+
+/* 电脑视图 - info栏放在右侧 */
+@media (min-width: 767px) {
+  #container {
+    flex-direction: row;
+  }
+  #map-container {
+    height: 100vh;
+    height: 100dvh;
+  }
+}
+
+/* 手机视图 - info栏放在下方 */
+@media (max-width: 767px) {
+  #container {
+    flex-direction: column;
+  }
+  #map-container {
+    flex: 1 0 auto;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+  }
+}
+
+/* ol-control */
+
+.ol-control-toolbar {
+  position: absolute;
+  top: calc(15px + var(--safe-area-top));
+  right: calc(15px + var(--safe-area-right));
+  
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.ol-control-toolbar-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ol-control-toolbar button {
+  width: 20px;
+  height: 20px;
+  background-color: black;
+  mask-size: contain;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  z-index: 999;
+}
+
+.ol-control-toolbar button.active {
+  background-color: #409EFF;
+}
+
+#scale-container {
+  position: absolute;
+  bottom: -4px;
+}
+
+.ol-control-time-container {
+  /* 定位到右下角 */
+  position: absolute;
+  bottom: 7px;
+  left: 8px;
+  right: 8px;
+  z-index: 999; /* 确保在地图图层之上 */
+  display: flex;
+  flex-direction: column;
+}
+
+.map-bottom-controls-container {
+  position: absolute;
+  left: calc(8px + var(--safe-area-left));
+  right: calc(8px + var(--safe-area-right));
+  bottom: calc(6px + var(--safe-area-bottom));
+  z-index: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.map-attribution-slot {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+#map-container.has-info-panel .map-attribution-slot {
+  display: none;
+}
+
+.train-time-control-slot {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: auto;
+}
+
+.map-bottom-controls-container .ol-control-time-container {
+  position: static;
+  width: 100%;
+  z-index: auto;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ol-control-time-subcontainer {
+  /* 布局与外观 */
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  display: flex; /* 开启Flex布局实现横向排列 */
+  align-items: center; /* 垂直居中 */
+  gap: 12px; /* 控件之间的间距 */
+  margin-left: auto;
+  margin-top: 0;
+}
+
+.ol-control-time-container button {
+  width: 20px;
+  height: 20px;
+  background-color: #0f172a;
+  mask-size: contain;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  background-size: cover;
+  background-position: center;
+  z-index: auto;
+  transition: background-color 0.18s ease, transform 0.18s ease;
+}
+.ol-control-time-container button:hover,
+.ol-control-time-container button:focus-visible {
+  background-color: #2563eb;
+  outline: none;
+  transform: translateY(-1px);
+}
+.ol-control-time-container button.active {
+  background-color: #2563eb;
+}
+
+/* 调整滑块样式 */
+.ol-control-time-slider {
+  width: 100%;
+  height: 22px;
+  cursor: pointer;
+  z-index: auto;
+  accent-color: #2563eb;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+/* 时间文字样式 */
+.ol-control-time-text {
+  font-family: monospace; /* 等宽字体，防止时间跳动时宽度变化 */
+  font-weight: bold;
+  font-size: 15px;
+  color: #0f172a;
+  white-space: pre;
+}
+
+.ol-scale-line-inner { /* 比例尺 */
+  border: 1px solid #333 !important; /* 线条颜色：深灰/黑 */
+  border-top: none !important;       /* 去掉上边框，形成 U 型或者线型 */
+  color: #333 !important;            /* 文字颜色：黑 */
+  font-size: 12px !important;
+  font-weight: bold;
+  text-align: center;
+  margin: 0 !important;
+}
+
+/* 地图数据署名：与浮动面板统一为紧凑的玻璃质感胶囊。 */
+#map-container .ol-attribution {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  right: auto;
+  bottom: auto;
+  z-index: 2400;
+  max-width: 100%;
+  gap: 4px;
+  padding: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#map-container .ol-attribution:not(.ol-collapsed) {
+  background: rgba(255, 255, 255, 0.94);
+  font: 11px/20px system-ui, sans-serif;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#map-container .ol-attribution.ol-collapsed {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+#map-container .ol-attribution.ol-collapsed ul {
+  display: none;
+}
+
+#map-container .ol-attribution ul {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 20px;
+  text-shadow: none;
+  white-space: nowrap;
+}
+
+#map-container .ol-attribution li:not(:last-child)::after {
+  content: '·';
+  margin-left: 6px;
+  color: #cbd5e1;
+}
+
+#map-container .ol-attribution a {
+  color: #475569;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.18s ease;
+}
+
+#map-container .ol-attribution a:hover,
+#map-container .ol-attribution a:focus-visible {
+  color: #2563eb;
+  outline: none;
+}
+
+#map-container .ol-attribution button {
+  flex: 0 0 auto;
+  order: 2;
+  float: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(241, 245, 249, 0.92);
+  color: #475569;
+  font-size: 12px;
+  line-height: 24px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#map-container .ol-attribution button:hover,
+#map-container .ol-attribution button:focus-visible {
+  color: #2563eb;
+  background: #eff6ff;
+  outline: 2px solid #93c5fd;
+}
+
+#map-container .ol-attribution.ol-collapsed button {
+  background: transparent;
+}
+
+@media (max-width: 540px) {
+  #map-container .ol-attribution:not(.ol-collapsed),
+  #map-container .ol-attribution ul {
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 359px) {
+  #map-container .ol-attribution:not(.ol-collapsed) {
+    gap: 1px;
+    padding: 2px;
+    font-size: 9px;
+  }
+  #map-container .ol-attribution ul { font-size: 9px; }
+  #map-container .ol-attribution:not(.ol-collapsed) > button[aria-expanded] {
+    width: 20px;
+    height: 20px;
+    line-height: 20px;
+  }
+}
+
+/* 信息卡片展开时收起地图来源控件，避免与面板争用显示空间。 */
+#map-container.has-info-panel .ol-attribution,
+#map-container.has-info-panel .data-sources-trigger,
+body:has(#data-sources-dialog[open]) #map-container .ol-attribution,
+body:has(#data-sources-dialog[open]) .data-sources-trigger,
+body:has(#train-statistics-dialog[open]) #map-container .ol-attribution {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Expandable Search Panel */
+.floating-search-container {
+  position: absolute;
+  top: calc(20px + var(--safe-area-top));
+  left: calc(20px + var(--safe-area-left));
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@keyframes panelExpand {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Info Cards Container */
+.floating-search-container.has-info {
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px - var(--safe-area-top) - var(--safe-area-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+.info-cards-container {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 340px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(12px);
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  animation: panelExpand 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+/* 在地图底部为来源折叠控件保留空间。 */
+.floating-search-container .search-expanded-panel {
+  max-height: calc(100vh - 76px);
+  max-height: calc(100dvh - 76px - var(--safe-area-top) - var(--safe-area-bottom));
+}
+
+/* Mobile adjustments for info cards */
+@media (max-width: 767px) {
+  /* 展开搜索时收起相交的地图快捷控件，避免遮住候选与操作按钮。 */
+  .floating-search-container.is-search-expanded {
+    --search-panel-safe-inset: max(var(--safe-area-left), var(--safe-area-right));
+
+    left: max(
+      calc(16px + var(--search-panel-safe-inset)),
+      calc((100vw - 385px) / 2)
+    );
+    right: max(
+      calc(16px + var(--search-panel-safe-inset)),
+      calc((100vw - 385px) / 2)
+    );
+    z-index: 2200;
+  }
+
+  .floating-search-container.is-search-expanded + .layer-picker-container {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  /* 提升父级 stacking context，确保信息卡盖住与其相交的地图控件。 */
+  .floating-search-container.has-info {
+    z-index: 2200;
+  }
+
+  .info-cards-container {
+    --info-panel-safe-inset: max(var(--safe-area-left), var(--safe-area-right));
+
+    position: fixed;
+    bottom: calc(12px + var(--safe-area-bottom));
+    left: calc(20px + var(--info-panel-safe-inset));
+    right: auto;
+    width: calc(
+      100vw - 40px - var(--info-panel-safe-inset) - var(--info-panel-safe-inset)
+    );
+    max-width: none;
+    max-height: none; /* Controlled by JS height */
+    z-index: 2000;
+    border-radius: 20px;
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.15);
+    background: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(12px);
+    display: flex;
+    flex-direction: column;
+    overflow-y: hidden;
+    /* Transition for initial appearance, but not during drag */
+    /* transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); */
+    margin: 0;
+  }
+}
