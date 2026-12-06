@@ -846,33 +846,47 @@ function withPublicDataPath(asset: PlainRecord, logicalName: string): PlainRecor
 
 /**
  * 功能：联合校验铁路与时刻表后，发布指定压缩级别的数据版本。
- * 输入：项目目录名、Brotli 级别及可选下载/发布根目录；CLI 单独负责选项解析。
+ * 输入：项目目录名、Brotli 级别、可选目录与 RailGo 参考轨迹开关；CLI 单独负责选项解析。
  * 输出：无返回值，更新中间调试产物、两份压缩资源及完整清单。
  * 边界与异常：输入校验、压缩或提交失败时抛错；清单切换前保留既有发布版本。
  * 副作用：读取中间产物，原子写入发布资源和清单，提交成功后清理旧资源。
  */
-export async function runDataProcess5(projectname: string, quality: BrotliQuality, roots = { download: PROJECTS_DIRECTORY, published: PUBLISHED_DIRECTORY }): Promise<void> {
+export async function runDataProcess5(
+  projectname: string,
+  quality: BrotliQuality,
+  {
+    download = PROJECTS_DIRECTORY,
+    published = PUBLISHED_DIRECTORY,
+    railgoComparison = false,
+  }: { download?: string; published?: string; railgoComparison?: boolean } = {},
+): Promise<void> {
   console.log('\n\n>>> data-process-5.ts');
   console.log(`Input project: ${projectname}`);
   console.log(`Brotli quality: ${quality}`);
 
-  const data = readProcessData5(`${roots.download}/${projectname}/data-process-4.json`);
+  const projectDirectory = `${download}/${projectname}`;
+  const data = readProcessData5(`${projectDirectory}/data-process-4.json`);
   const outputData = buildDataProcess5Output(data, getTodayDateStr());
   validatePublishedStationMap(outputData.stations, 'OSM.stations');
   if ('nonPassengerRailwayPoints' in outputData) {
     validatePublishedStationMap(outputData.nonPassengerRailwayPoints, 'OSM.nonPassengerRailwayPoints');
   }
 
-  // TEMP_RAILGO_GEOMETRY：仅增加展示扩展字段，正式 route 仍使用现有 OSM 计算结果。
-  const traindata = withTemporaryRailgoGeometry(
-    withRailgoTrainNumbers(
-      readPlainRecordJSON(`${roots.download}/${projectname}/trains-1.json`),
-      `${roots.download}/${projectname}/railgo/railgo.sqlite`,
-    ),
-    `${roots.download}/${projectname}/railgo/railgo.sqlite`,
-  );
+  const trainInput = readPlainRecordJSON(`${projectDirectory}/trains-1.json`);
+  const hasRailgoTrains = Object.values(trainInput).some((train) =>
+    isRecord(train) && train.network === 'CR' && typeof train.railgoCode === 'string');
+  const railgoDatabase = `${projectDirectory}/railgo/railgo.sqlite`;
+  let traindata = hasRailgoTrains ? withRailgoTrainNumbers(trainInput, railgoDatabase) : trainInput;
+  if (railgoComparison && hasRailgoTrains) {
+    traindata = withTemporaryRailgoGeometry(traindata, railgoDatabase);
+  } else if (!railgoComparison) {
+    // 兼容已有参考轨迹的旧中间产物。只处理本次读入的发布副本。
+    for (const train of Object.values(traindata)) {
+      if (isRecord(train)) delete train.__temporaryRailgoGeometry;
+    }
+  }
   const { stationPinyinByName: sourceStationPinyinByName, loadedPaths } = loadMergedStationPinyinMap([
-    `${roots.download}/${projectname}/station_info.json`,
+    `${projectDirectory}/station_info.json`,
   ]);
   const { stationPinyinByName, generatedStationCount } = supplementStationPinyinMap(
     traindata,
@@ -887,7 +901,7 @@ export async function runDataProcess5(projectname: string, quality: BrotliQualit
     throw new Error('OSM 混合编码往返校验失败');
   }
   const trainOutputData = await buildValidatedPackedTrainSchedule(restoredOsm, trainSourceData);
-  writeJSON(`${roots.download}/${projectname}/data-process-5.json`, osmOutputData);
+  writeJSON(`${projectDirectory}/data-process-5.json`, osmOutputData);
   const osmAsset = prepareVersionedBrotliBytes('OSM.json', osmBytes, 'bin', quality);
   const trainsAsset = prepareVersionedBrotli('trains.json', trainOutputData, quality);
   console.log(
@@ -896,7 +910,7 @@ export async function runDataProcess5(projectname: string, quality: BrotliQualit
       + (loadedPaths.length > 0 ? `; source files: ${loadedPaths.join(', ')}` : ''),
   );
 
-  publishVersionedBrotliAssets(roots.published, [osmAsset, trainsAsset], buildDataManifest(
+  publishVersionedBrotliAssets(published, [osmAsset, trainsAsset], buildDataManifest(
     withPublicDataPath({ ...osmAsset.asset }, 'OSM.json'),
     osmOutputData,
     withPublicDataPath({ ...trainsAsset.asset }, 'trains.json'),
@@ -912,8 +926,8 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  const { projectname, quality } = parsePublishOptions();
-  runDataProcess5(projectname, quality).catch((error: unknown) => {
+  const { projectname, quality, railgoComparison } = parsePublishOptions();
+  runDataProcess5(projectname, quality, { railgoComparison }).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   });

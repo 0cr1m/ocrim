@@ -3,7 +3,7 @@ import type {
   AppInfoPayload,
 } from '../../presentation/infoTypes.ts';
 import type { Coord2D, TrainFilterMap, TransferResultItem } from '../../../core/index.ts';
-import type { StationDirectionFilterGroup, StationDirectionFilterKey, StationTableRow } from '../../presentation/stationTypes.ts';
+import type { StationDirectionFilterGroup, StationDirectionFilterKey, StationTableRow, StationTableSortField } from '../../presentation/stationTypes.ts';
 import type { RailTimelineItem } from '../../presentation/railway.ts';
 import type { MergedTimelineItem } from '../../presentation/route.ts';
 import type { TemporaryRailgoComparison } from '../../presentation/temporaryRailgoComparison.ts';
@@ -47,7 +47,7 @@ interface UseInfoCardsViewModelParams {
     showTrain: (trainReference: string, zoom: boolean) => Promise<void>;
     trainTableMouseEnterHandler: (trainId: string) => void;
     trainTableMouseLeaveHandler: () => void;
-    toggleSort: (field: 'leave' | 'arrive') => void;
+    toggleSort: (field: StationTableSortField) => void;
     toggleStationFilter: (groupIndex: number, stationName: string) => void;
     toggleStationDirectionFilter: (directionKey: StationDirectionFilterKey, group?: StationDirectionFilterGroup) => void;
     toggleStationDirectionMode: () => void;

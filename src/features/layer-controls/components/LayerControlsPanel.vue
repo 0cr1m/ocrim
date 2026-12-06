@@ -300,7 +300,7 @@ const colorSchemeGroups = computed<LayerControlGroup[]>(() => {
   z-index: 901;
   box-sizing: border-box;
   width: min(360px, calc(100vw - 32px));
-  max-height: calc(100vh - 82px);
+  max-height: calc(100vh - 168px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px;

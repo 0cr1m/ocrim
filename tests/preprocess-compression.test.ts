@@ -11,6 +11,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { join } from 'node:path';
 
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 
@@ -61,10 +62,11 @@ function fakePrompt(answers: string[]): { io: PromptIO; messages: string[] } {
   };
 }
 
-test('pipeline parser accepts GTFS downloads and the legacy RailGo alias and rejects removed acquisition options', () => {
+test('pipeline parser preserves each CR source and rejects removed acquisition options', () => {
   const options = parsePipelineOptions(['--projectname=demo', '--download-cr=gtfs', '--train-date=2026-10-21', '--refresh', '--download-only']);
   assert.equal(options.downloadCr, 'gtfs');
-  assert.equal(parsePipelineOptions(['--projectname=demo', '--download-cr=railgo']).downloadCr, 'gtfs');
+  assert.equal(parsePipelineOptions(['--projectname=demo', '--download-cr=railgo']).downloadCr, 'railgo');
+  assert.equal(parsePipelineOptions(['--projectname=demo', '--download-cr=lltskb']).downloadCr, 'lltskb');
   assert.equal(options.trainDate, '2026-10-21');
   assert.equal(options.refresh, true);
   for (const flag of ['railgo-database', 'railgo-parser-dir', 'railgo-python', 'railgo-mongo-uri']) {
@@ -72,22 +74,24 @@ test('pipeline parser accepts GTFS downloads and the legacy RailGo alias and rej
   }
 });
 
-test('GTFS menus select the official database directly and accept future dates', async (t) => {
+test('CR menus offer all three sources and accept future dates', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ocrim-railgo-menu-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const prompt = fakePrompt(['0', 'demo', '0', '2026-10-21', 'y']);
-  assert.deepEqual(await collectPipelineArgs(prompt.io, [], '2026-10-14', '11', root), [
-    '--projectname=demo', '--download-cr=gtfs', '--train-date=2026-10-21', '--download-only',
-  ]);
-  assert.ok(prompt.messages.some((message) => message.includes('官方离线数据库')));
-  assert.ok(!prompt.messages.some((message) => /Python|MongoDB|SQLite 文件路径|数据获取方式/.test(message)));
+  for (const [choice, source] of [['', 'gtfs'], ['2', 'railgo'], ['3', 'lltskb']]) {
+    const prompt = fakePrompt(['0', 'demo', '0', choice!, '2026-10-21', 'y']);
+    assert.deepEqual(await collectPipelineArgs(prompt.io, [], '2026-10-14', '11', root), [
+      '--projectname=demo', `--download-cr=${source}`, '--train-date=2026-10-21', '--download-only',
+    ]);
+    assert.ok(prompt.messages.includes('  1. China Railway GTFS'));
+    assert.ok(prompt.messages.includes('  3. 路路通（lltskb）'));
+  }
   assert.equal(readdirSync(root).length, 0);
 });
 
 test('pipeline and standalone download menus use a dashed default project name', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ocrim-railgo-project-menu-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const prompt = fakePrompt(['0', '', '0', '', 'y']);
+  const prompt = fakePrompt(['0', '', '0', '', '', 'y']);
   assert.deepEqual(await collectPipelineArgs(prompt.io, [], '2026-10-14', '11', root), [
     '--projectname=2026-10-14', '--download-cr=gtfs', '--train-date=2026-10-14', '--download-only',
   ]);
@@ -104,15 +108,17 @@ test('GTFS cached project menus default to GTFS and request a fresh download for
   mkdirSync(join(root, 'demo', 'railgo'), { recursive: true });
   writeFileSync(join(root, 'demo', 'railgo', 'railgo.sqlite'), 'fixture snapshot');
   writeFileSync(join(root, 'demo', 'train_schedule_CR.json'), '{}');
-  const prompt = fakePrompt(['1', '0', '2026-10-21', 'y']);
+  const prompt = fakePrompt(['1', '0', '', '2026-10-21', 'y']);
   assert.deepEqual(await collectPipelineArgs(prompt.io, ['demo'], '2026-10-14', '11', root), [
     '--projectname=demo', '--download-cr=gtfs', '--train-date=2026-10-21', '--refresh', '--download-only',
   ]);
 });
 
-test('publish CLI accepts only project and compression options', () => {
-  assert.deepEqual(parsePublishOptions(['--projectname=demo']), { projectname: 'demo', quality: 11 });
-  assert.deepEqual(parsePublishOptions(['--projectname=demo', '--brotli-quality=9']), { projectname: 'demo', quality: 9 });
+test('publish CLI accepts project, compression, and opt-in RailGo comparison options', () => {
+  assert.deepEqual(parsePublishOptions(['--projectname=demo']), { projectname: 'demo', quality: 11, railgoComparison: false });
+  assert.deepEqual(parsePublishOptions(['--projectname=demo', '--brotli-quality=9', '--railgo-comparison']), {
+    projectname: 'demo', quality: 9, railgoComparison: true,
+  });
   for (const extra of ['--download-cr=gtfs', '--download-only', '--refresh', '--train-date=2026-10-15', '--brotli-quality=6', '--keep-intermediate']) {
     assert.throws(() => parsePublishOptions(['--projectname=demo', extra]), /Usage: npm run preprocess/);
   }
@@ -146,10 +152,12 @@ test('pipeline validates download source choices and optional train date', () =>
   assert.equal(base.projectname, 'autumn-map');
   assert.equal(base.quality, 11);
   assert.equal(base.keepIntermediate, false);
+  assert.equal(base.railgoComparison, false);
+  assert.equal(parsePipelineOptions(['--projectname=autumn-map', '--railgo-comparison']).railgoComparison, true);
   assert.equal(base.trainDate, undefined);
   assert.deepEqual(
     parsePipelineOptions(['--projectname=autumn-map', '--download-osm=osmium', '--download-cr=gtfs', '--download-tr', '--train-date=2026-10-01', '--osmium-skip-download', '--keep-intermediate']),
-    { projectname: 'autumn-map', quality: 11, keepIntermediate: true, downloadOsm: 'osmium', downloadCr: 'gtfs', downloadTr: true, trainDate: '2026-10-01', refresh: false, osmiumSkipDownload: true, osmiumForce: false, downloadOnly: false },
+    { projectname: 'autumn-map', quality: 11, keepIntermediate: true, railgoComparison: false, downloadOsm: 'osmium', downloadCr: 'gtfs', downloadTr: true, trainDate: '2026-10-01', refresh: false, osmiumSkipDownload: true, osmiumForce: false, downloadOnly: false },
   );
   for (const args of [
     ['--projectname=x', '--download-osm=bad'],
@@ -200,17 +208,13 @@ test('pipeline wizard refreshes only when selected output already exists', async
   assert.ok(messages.some((message) => message.includes('2. 重新下载 OSM 数据')));
 });
 
-test('wizard selects CR and TR directly without source submenus', async () => {
-  const cr = fakePrompt(['0', 'new-demo', '0', '', 'y']);
-  assert.deepEqual(await collectPipelineArgs(cr.io, [], '2026-09-30'), [
-    '--projectname=new-demo', '--download-cr=gtfs', '--train-date=2026-09-30', '--download-only',
-  ]);
+test('wizard selects TR directly without a source submenu', async () => {
   const tr = fakePrompt(['1', '1', '', 'y']);
   assert.deepEqual(await collectPipelineArgs(tr.io, ['demo'], '2026-09-30'), [
     '--projectname=demo', '--download-tr', '--train-date=2026-09-30', '--download-only',
   ]);
   assert.ok(tr.messages.some((message) => message.includes('台铁 + 台湾高铁')));
-  assert.ok(![...cr.messages, ...tr.messages].some((message) => message.includes('0. RailGo') || message.includes('0. 台铁')));
+  assert.ok(!tr.messages.some((message) => message.includes('0. 台铁')));
 });
 
 test('existing project may select another train date, with today as the default', async (t) => {
@@ -218,7 +222,7 @@ test('existing project may select another train date, with today as the default'
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'demo'));
   writeFileSync(join(root, 'demo', 'train-date.json'), '{"trainScheduleDate":"2026-09-30"}');
-  const changed = fakePrompt(['1', '0', '2026-10-02', 'y']);
+  const changed = fakePrompt(['1', '0', '', '2026-10-02', 'y']);
   assert.deepEqual(await collectPipelineArgs(changed.io, ['demo'], '2026-10-01', '9', root), [
     '--projectname=demo', '--download-cr=gtfs', '--train-date=2026-10-02', '--download-only',
   ]);
@@ -262,24 +266,18 @@ test('wizard offers processing only when all inputs are present and allows cance
   for (const name of ['data-process-0.json', 'train_schedule_CR.json', 'train_schedule_TR.json', 'trains-0.json']) {
     writeFileSync(join(root, 'demo', name), '{}');
   }
-  const process = fakePrompt(['1', '3', '11', 'y']);
-  assert.deepEqual(await collectPipelineArgs(process.io, ['demo'], '2026-09-30', '9', root), [
-    '--projectname=demo', '--brotli-quality=11',
-  ]);
-  assert.ok(process.messages.some((message) => message.includes('3. 进行数据预处理')));
-  const release = fakePrompt(['1', '3', '', 'y']);
+  const release = fakePrompt(['1', '3', 'y']);
   assert.deepEqual(await collectPipelineArgs(release.io, ['demo'], '2026-09-30', undefined, root), [
     '--projectname=demo', '--brotli-quality=11',
   ]);
-  assert.ok(release.messages.some((message) => message.includes('更小文件（默认）')));
-  assert.ok(!release.messages.some((message) => message.includes('较快（默认）')));
+  assert.ok(release.messages.some((message) => message.includes('3. 进行数据预处理')));
+  assert.ok(!release.messages.some((message) => message.includes('Brotli 压缩级别')));
   assert.ok(!release.messages.some((message) => /中间文件|--keep-intermediate/.test(message)));
-  const fast = fakePrompt(['1', '3', '', 'y']);
+  const fast = fakePrompt(['1', '3', 'y']);
   assert.deepEqual(await collectPipelineArgs(fast.io, ['demo'], '2026-09-30', '9', root), [
     '--projectname=demo', '--brotli-quality=9',
   ]);
-  assert.ok(fast.messages.some((message) => message.includes('较快（默认）')));
-  assert.ok(!fast.messages.some((message) => message.includes('更小文件（默认）')));
+  assert.ok(!fast.messages.some((message) => message.includes('Brotli 压缩级别')));
 });
 
 test('standalone download wizard prompts only for relevant options', async (t) => {
@@ -471,6 +469,54 @@ test('stage 5 validates both inputs before changing the currently published data
   await assert.rejects(runDataProcess5('demo', 9, { download, published: publishedRoot }), /stationId/);
   assert.deepEqual(readFileSync(join(publishedRoot, 'data-manifest.json')), original);
   assert.deepEqual(readdirSync(publishedRoot).sort(), ['data-manifest.json', ...oldAssets.map(({ asset }) => asset.path)].sort());
+});
+
+test('stage 5 only publishes RailGo comparison geometry on request and still fills in train numbers', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'ocrim-publish-railgo-comparison-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const download = join(root, 'projects');
+  const published = join(root, 'published');
+  const project = join(download, 'demo');
+  mkdirSync(join(project, 'railgo'), { recursive: true });
+  const database = new DatabaseSync(join(project, 'railgo', 'railgo.sqlite'));
+  try {
+    database.exec('CREATE TABLE trains (code TEXT PRIMARY KEY, numberFull TEXT, route TEXT)');
+    database.prepare('INSERT INTO trains VALUES (?, ?, ?)').run('test-code', '["G1","G2"]', '[[116.4,39.9],[116.5,39.9]]');
+  } finally {
+    database.close();
+  }
+  writeJSON(join(project, 'data-process-4.json'), {
+    ways: [{ id: 0, len: 1, tags: { name: '' }, neighbour: [], oneway: 0, endpos: [[0, 0], [1, 180]], ways: [{ tag: 'N', nodes: [0, 0, 1000, 0] }] }],
+    stations: {
+      'CR:甲': { id: 'CR:甲', name: '甲', networkId: 'CR', pos: [0, 0], nodes: [0] },
+      'CR:乙': { id: 'CR:乙', name: '乙', networkId: 'CR', pos: [1000, 0], nodes: [1] },
+    },
+  });
+  const trainsPath = join(project, 'trains-1.json');
+  writeJSON(trainsPath, { 'CR:G1': {
+    id: 'CR:G1', name: 'G1', network: 'CR', railgoCode: 'test-code',
+    stops: [{ stationId: 'CR:甲', station: '甲', leave: 480 }, { stationId: 'CR:乙', station: '乙', arrive: 490 }],
+    route: { paths: [[[0, 0]]], dists: [1] },
+    __temporaryRailgoGeometry: { projection: 'EPSG:3857', coordinates: [[0, 0], [1, 1]] },
+  } });
+  const original = readFileSync(trainsPath);
+  const readPublishedTrain = () => {
+    const manifest = JSON.parse(readFileSync(join(published, 'data-manifest.json'), 'utf8'));
+    const asset = manifest.assets['trains.json'].path;
+    return JSON.parse(brotliDecompressSync(readFileSync(join(published, asset.slice('data/'.length)))).toString())['CR:G1'];
+  };
+
+  await runDataProcess5('demo', 9, { download, published });
+  const withoutComparison = readPublishedTrain();
+  assert.equal(Object.hasOwn(withoutComparison, '__temporaryRailgoGeometry'), false);
+  assert.deepEqual(withoutComparison.numberFull, ['G1', 'G2']);
+
+  await runDataProcess5('demo', 9, { download, published, railgoComparison: true });
+  const { __temporaryRailgoGeometry: comparison, ...withComparison } = readPublishedTrain();
+  assert.equal(comparison.projection, 'EPSG:3857');
+  assert.ok(comparison.coordinates[0][0] > 10_000_000);
+  assert.deepEqual(withComparison, withoutComparison);
+  assert.deepEqual(readFileSync(trainsPath), original);
 });
 
 test('published route packing preserves source records and all four path kinds', () => {

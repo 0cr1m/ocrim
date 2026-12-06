@@ -128,7 +128,7 @@ export function buildWaySearchResult(params: {
     };
   }
 
-  const wayTrainQuery = queryTrainsByWayPoint(core, featureId, selectedCoordinate);
+  const wayTrainQuery = queryTrainsByWayPoint(core, featureId, selectedCoordinate, { includeNeighbours: true });
   return {
     highlightWayIds: wayIds,
     infoPayload: buildWayDetailViewModel({
@@ -136,6 +136,7 @@ export function buildWaySearchResult(params: {
       wayBase,
       nodeConnections: getNodeConnectionsForDisplay(core.rail.waysMap, wayBase.endpos.map(([node]) => node)),
       wayTrains: wayTrainQuery.trains,
+      wayTrainsWithNeighbours: wayTrainQuery.trainsWithNeighbours,
       selectedCoordinate: wayTrainQuery.pointProjection ? selectedCoordinate : null,
     }),
   };

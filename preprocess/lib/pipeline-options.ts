@@ -123,17 +123,18 @@ export type BrotliQuality = 9 | 11;
 /** 发布优先缩小文件；本地快速迭代仍可显式选择 quality 9。 */
 export const DEFAULT_BROTLI_QUALITY: BrotliQuality = 11;
 
-const PIPELINE_OPTION_USAGE = ' [--download-osm=osmium] [--download-cr=gtfs] [--download-tr] [--train-date=YYYY-MM-DD] [--refresh] [--download-only] [--brotli-quality=9|11] [--keep-intermediate] [--osmium-skip-download] [--osmium-force]';
+const PIPELINE_OPTION_USAGE = ' [--download-osm=osmium] [--download-cr=gtfs|railgo|lltskb] [--download-tr] [--train-date=YYYY-MM-DD] [--refresh] [--download-only] [--brotli-quality=9|11] [--keep-intermediate] [--railgo-comparison] [--osmium-skip-download] [--osmium-force]';
 export const PIPELINE_USAGE = commandUsage('preprocess', PIPELINE_OPTION_USAGE);
 
 export type OsmSource = 'osmium';
 
-export type CrSource = 'gtfs';
+export type CrSource = 'gtfs' | 'railgo' | 'lltskb';
 
 export interface PipelineOptions {
   projectname: string;
   quality: BrotliQuality;
   keepIntermediate: boolean;
+  railgoComparison: boolean;
   downloadOsm?: OsmSource;
   downloadCr?: CrSource;
   downloadTr: boolean;
@@ -173,6 +174,7 @@ export function parsePipelineOptions(args: string[] = process.argv.slice(2)): Pi
         projectname: { type: 'string' },
         'brotli-quality': { type: 'string', default: String(DEFAULT_BROTLI_QUALITY) },
         'keep-intermediate': { type: 'boolean', default: false },
+        'railgo-comparison': { type: 'boolean', default: false },
         'download-osm': { type: 'string' },
         'download-cr': { type: 'string' },
         'download-tr': { type: 'boolean', default: false },
@@ -190,8 +192,8 @@ export function parsePipelineOptions(args: string[] = process.argv.slice(2)): Pi
       throw new Error('--download-osm must be osmium.');
     }
     const cr = values['download-cr'];
-    if (cr !== undefined && cr !== 'gtfs' && cr !== 'railgo') {
-      throw new Error('--download-cr must be gtfs.');
+    if (cr !== undefined && cr !== 'gtfs' && cr !== 'railgo' && cr !== 'lltskb') {
+      throw new Error('--download-cr must be gtfs, railgo, or lltskb.');
     }
     if (values['train-date'] && !cr && !values['download-tr']) {
       throw new Error('--train-date requires --download-cr or --download-tr.');
@@ -212,8 +214,9 @@ export function parsePipelineOptions(args: string[] = process.argv.slice(2)): Pi
       projectname: validateProjectName(values.projectname),
       quality: quality === '9' ? 9 : 11,
       keepIntermediate: values['keep-intermediate'],
+      railgoComparison: values['railgo-comparison'],
       ...(osm && { downloadOsm: osm }),
-      ...(cr && { downloadCr: 'gtfs' as const }),
+      ...(cr && { downloadCr: cr }),
       downloadTr: values['download-tr'],
       ...(cr || values['download-tr'] ? { trainDate: values['train-date'] ? validateTrainDate(values['train-date']) : getTodayDateStr() } : {}),
       refresh: values.refresh,
@@ -232,16 +235,20 @@ export function parseProjectName(args: string[] = process.argv.slice(2), command
   });
 }
 
-export interface PublishOptions { projectname: string; quality: BrotliQuality }
+export interface PublishOptions { projectname: string; quality: BrotliQuality; railgoComparison: boolean }
 
-/** 发布阶段只消费项目目录和压缩级别；其余选项严格拒绝。 */
+/** 发布阶段接收项目目录、压缩级别和可选的 RailGo 参考轨迹开关。 */
 export function parsePublishOptions(args: string[] = process.argv.slice(2)): PublishOptions {
-  return withUsage('preprocess', ' [--brotli-quality=9|11]', () => {
+  return withUsage('preprocess', ' [--brotli-quality=9|11] [--railgo-comparison]', () => {
     const { values } = parseArgs({ args, options: {
       projectname: { type: 'string' },
       'brotli-quality': { type: 'string', default: String(DEFAULT_BROTLI_QUALITY) },
+      'railgo-comparison': { type: 'boolean', default: false },
     } });
-    return { projectname: validateProjectName(values.projectname),
-      quality: parseBrotliQuality(['--brotli-quality=' + values['brotli-quality']]) };
+    return {
+      projectname: validateProjectName(values.projectname),
+      quality: parseBrotliQuality(['--brotli-quality=' + values['brotli-quality']]),
+      railgoComparison: values['railgo-comparison'],
+    };
   });
 }

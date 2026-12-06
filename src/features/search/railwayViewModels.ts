@@ -1,5 +1,5 @@
 /** 线路和路段查询的展示转换；仅处理普通铁路数据，无地图实现依赖。 */
-import type { Coord2D, MWay, NodeId, StationRecord, WayId } from '../../../core/index.ts';
+import type { Coord2D, MWay, NodeId, StationRecord, WayId, WayTrainQueryResultItem } from '../../../core/index.ts';
 
 import type { InfoWayPayload } from '../../presentation/infoTypes.ts';
 
@@ -29,21 +29,12 @@ type RailViewModelParams = {
   stationsById: ReadonlyMap<string, StationRecord>;
   calculateCentroid: (nodes: readonly number[]) => Coord2D;
 };
-type WayTrainQueryResultItem = {
-  trainId: string;
-  name: string;
-  type: string;
-  from: string;
-  to: string;
-  directions: readonly (0 | 1)[];
-  passTime: number | null;
-  passDirection: 0 | 1 | null;
-};
 type WayDetailViewModelParams = {
   featureId: WayId;
   wayBase: MWay;
   nodeConnections: ReadonlyMap<NodeId, readonly WayConnection[]>;
   wayTrains: readonly WayTrainQueryResultItem[];
+  wayTrainsWithNeighbours: readonly WayTrainQueryResultItem[] | undefined;
   selectedCoordinate?: Coord2D | null;
 };
 
@@ -302,38 +293,19 @@ export function buildRailViewModel(params: RailViewModelParams): RailViewModel {
   };
 }
 
-/**
- * 功能：构建线路详情卡片的纯展示数据（端点邻接、单向角度、经由车次）。
- * 副作用：无。
- * @param {{
- *   featureId: WayId,
- *   wayBase: MWay,
- *   nodeConnections: ReadonlyMap<NodeId, readonly WayConnection[]>,
- *   wayTrains: Array<{
- *     code: string,
- *     type: string,
- *     from: string,
- *     to: string,
- *     directions: readonly (0 | 1)[],
- *     passTime: number | null,
- *     passDirection: 0 | 1 | null,
- *   }>,
- *   selectedCoordinate?: Coord2D | null,
- * }} params
- * @returns {import('../../presentation/infoTypes.ts').InfoWayPayload}
- */
+/** 构建路段详情的端点、单向角度、车次列表与方向计数。 */
 export function buildWayDetailViewModel(params: WayDetailViewModelParams): InfoWayPayload {
   const {
     featureId,
     wayBase,
     nodeConnections,
     wayTrains,
+    wayTrainsWithNeighbours,
     selectedCoordinate,
   } = params;
 
   const rawDirectionAngles = (wayBase?.endpos || []).map((row) => row?.[1] ?? null);
   let endposSwapped = false;
-  let directionTrainCounts: [number, number] = [0, 0];
 
   const way: InfoWayPayload = {
     mode: 'way',
@@ -369,45 +341,32 @@ export function buildWayDetailViewModel(params: WayDetailViewModelParams): InfoW
     way.selectedCoordinate = [selectedCoordinate[0], selectedCoordinate[1]];
   }
 
-  way.trains = (wayTrains || []).map((train: WayTrainQueryResultItem) => {
-    (train.directions || []).forEach((direction: 0 | 1) => {
-      directionTrainCounts[direction] += 1;
+  function buildTrainDisplay(query: readonly WayTrainQueryResultItem[]): Pick<InfoWayPayload, 'trains' | 'trainDirectionCounts'> {
+    const counts: [number, number] = [0, 0];
+    const trains = query.map((train) => {
+      for (const direction of train.directions) counts[direction] += 1;
+      return {
+        trainId: train.trainId,
+        name: train.name,
+        type: train.type,
+        from: train.from,
+        to: train.to,
+        passTime: train.passTime,
+        passDirection: train.passDirection,
+        directionAngle: train.passDirection !== null ? rawDirectionAngles[train.passDirection ^ 1] ?? null : null,
+      };
     });
-
-    return {
-      trainId: train.trainId,
-      name: train.name,
-      type: train.type,
-      from: train.from,
-      to: train.to,
-      passTime: train.passTime,
-      passDirection: train.passDirection,
-      directionAngle: train.passDirection === 0 || train.passDirection === 1
-        ? rawDirectionAngles[train.passDirection ^ 1] ?? null
-        : null,
-    };
-  });
-
-  if (endposSwapped) {
-    directionTrainCounts = [directionTrainCounts[1], directionTrainCounts[0]];
+    const [start, end] = way.endpos;
+    if (!start || !end) return { trains, trainDirectionCounts: [] };
+    const trainDirectionCounts = [
+      { fromNodeId: start[0], toNodeId: end[0], angle: start[1], count: counts[endposSwapped ? 0 : 1] },
+      { fromNodeId: end[0], toNodeId: start[0], angle: end[1], count: counts[endposSwapped ? 1 : 0] },
+    ];
+    return { trains, trainDirectionCounts };
   }
 
-  way.trainDirectionCounts = way.endpos.length >= 2
-    ? [
-      {
-        fromNodeId: way.endpos[0]![0],
-        toNodeId: way.endpos[1]![0],
-        angle: way.endpos[0]![1] ?? null,
-        count: directionTrainCounts[1],
-      },
-      {
-        fromNodeId: way.endpos[1]![0],
-        toNodeId: way.endpos[0]![0],
-        angle: way.endpos[1]![1] ?? null,
-        count: directionTrainCounts[0],
-      },
-    ]
-    : [];
+  Object.assign(way, buildTrainDisplay(wayTrains));
+  if (wayTrainsWithNeighbours) way.trainsWithNeighbours = buildTrainDisplay(wayTrainsWithNeighbours);
 
   return way;
 }

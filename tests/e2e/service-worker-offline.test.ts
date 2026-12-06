@@ -541,11 +541,16 @@ async function verifyDataSourcesPanel(page: Page): Promise<void> {
   assert.equal(attribution.canCollapse, true);
   assert.equal(await page.$eval(toggleSelector, element => element.getAttribute('aria-expanded')), 'true');
   const creditRow = await page.$eval('.data-sources-trigger', element => {
-    const source = element.getBoundingClientRect();
-    const carto = element.closest('.ol-attribution')!.querySelector('a[href="https://carto.com/attribution/"]')!.getBoundingClientRect();
-    return { afterCarto: source.left >= carto.right, sameRow: source.top <= carto.bottom && source.bottom >= carto.top };
+    const licenses = element.getBoundingClientRect();
+    const attribution = element.closest('.ol-attribution')!;
+    const source = attribution.querySelector('.attribution-github-link')!.getBoundingClientRect();
+    const carto = attribution.querySelector('a[href="https://carto.com/attribution/"]')!.getBoundingClientRect();
+    return {
+      inOrder: source.left >= carto.right && licenses.left >= source.right,
+      sameRow: [source, licenses].every(item => item.top <= carto.bottom && item.bottom >= carto.top),
+    };
   });
-  assert.equal(creditRow.afterCarto && creditRow.sameRow, true, '来源与许可应紧跟 CARTO 并保持同一行');
+  assert.equal(creditRow.inOrder && creditRow.sameRow, true, 'CARTO、源码和来源与许可应按顺序同行');
   assert.equal(await page.$eval('.data-sources-trigger', element => {
     const bounds = element.getBoundingClientRect();
     return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === element;

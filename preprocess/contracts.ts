@@ -1,10 +1,11 @@
 /** 阶段之间实际共享的磁盘数据结构；不含运行时状态或 I/O。 */
 import type { ShortestPathResult } from '../core/index.ts';
 
-/** CR 来源转换后的时刻表；GTFS 管理主号、时刻和开行日，RailGo 补充完整车次号与车辆资料。 */
+/** GTFS 和 RailGo 转换后的时刻表，停站时刻为绝对分钟。 */
 export interface CrSourceTrain {
   stops: Array<{ station: string; stationTelecode: string; arrive: number; leave: number }>;
-  railgoCode: string;
+  gtfsTripId?: string;
+  railgoCode?: string;
   numberFull?: string[];
   rundays: string[];
   type?: string;

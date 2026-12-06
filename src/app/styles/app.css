@@ -45,6 +45,16 @@ body {
   width: 100%;
 }
 
+.train-estimate-advisory {
+  color: #0f172a;
+  font-weight: 400;
+}
+
+.loading-train-estimate {
+  margin: 6px 0 3px;
+  font-size: 13px;
+}
+
 .loading-sources-button {
   margin-top: 8px;
   padding: 4px 6px;
@@ -358,6 +368,17 @@ body {
   #map-container .ol-attribution:not(.ol-collapsed),
   #map-container .ol-attribution ul {
     font-size: 10px;
+  }
+}
+
+@media (max-width: 440px) {
+  #map-container .ol-attribution:not(.ol-collapsed) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  #map-container .ol-attribution:not(.ol-collapsed) > button[aria-expanded] {
+    margin-inline-start: auto;
   }
 }
 

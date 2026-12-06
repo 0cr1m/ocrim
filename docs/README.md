@@ -31,7 +31,7 @@
 | --- | --- |
 | [数据处理阶段与流水线](data-pipeline/data-process-stages.md) | `npm run preprocess` 交互菜单、CLI 参数、`data-process-0` 至 `data-process-5` 算法、车站 600 m 例外名单与发布后自检 |
 | [OSM 下载与 osmium 环境](data-pipeline/osmium-download.md) | `osmium-tool` 安装、环境变量、缓存复用/重建策略及磁盘资源说明 |
-| [CR 数据获取（GTFS + RailGo）](data-pipeline/cr-download.md) | China Railway GTFS 与 RailGo 补充库抓取校验、跨午夜修正、临时参考轨迹对照与 `compare:railgo` 报告 |
+| [CR 数据获取](data-pipeline/cr-download.md) | GTFS、RailGo、路路通的获取与转换，临时参考轨迹对照与 `compare:railgo` 报告 |
 | [预处理依赖与目录边界](data-pipeline/dependencies.md) | `preprocess/` 目录结构、内部与跨目录依赖图、状态隔离与边界测试 |
 | [预处理输入/输出与发布格式](data-pipeline/io-types.md) | 阶段交接数据结构、发布编码协议（`OSMCOL01` / `omit-empty-v1` / `id-kind-v1` / `path-distance-dictionary-v1`）与文件级 I/O 表 |
 

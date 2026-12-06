@@ -4,7 +4,7 @@ OCRIM 是一个交互式铁路地图 Web 应用，面向中国大陆（CR）、�
 
 - **前端应用 (`src/`)**：基于 Vue 3 与 OpenLayers，支持离线缓存（Service Worker）与移动端自适应布局。
 - **纯领域核心 (`core/`)**：无框架、无 DOM/Node 依赖的 TypeScript 核心库，可独立构建为 `@ocrim/core`。
-- **数据流水线 (`preprocess/`)**：从 OpenStreetMap、China Railway GTFS、RailGo 与 TDX 构建并压缩版本化离线数据。
+- **数据流水线 (`preprocess/`)**：从 OpenStreetMap、China Railway GTFS、RailGo、路路通与 TDX 构建并压缩版本化离线数据。
 
 ## 核心功能
 
@@ -73,14 +73,14 @@ APP_BASE_PATH=/ SW_REQUIRE_OFFLINE_DATA=1 npm run build:nomap
 
 真实数据不随源码分发。获取或公开真实数据前，请先阅读[数据来源与许可](docs/data-sources.md)并安装 OSM 过滤所需的 `osmium-tool`（见 [OSM 下载环境](docs/data-pipeline/osmium-download.md)）。
 
-- **交互式菜单**：运行 `npm run preprocess`，按引导新建或打开项目，依次下载 CR（GTFS + RailGo）、TR（TDX）、OSM（Geofabrik + osmium）并执行处理。
+- **交互式菜单**：运行 `npm run preprocess`，新建或打开项目。下载 CR 时可选 GTFS、RailGo 或路路通，再按需下载 TR（TDX）和 OSM（Geofabrik + osmium）并执行处理。
 - **命令行一键运行**：
 
 ```sh
 npm run preprocess -- --projectname=my-map --download-osm=osmium --download-cr=gtfs --download-tr
 ```
 
-- 车次日期默认使用本机当天，可用 `--train-date=YYYY-MM-DD` 指定开行日；发布结果写入共享目录 `local/published/`，可使用 `npm run preprocess:validate` 执行三项完整自检。
+- `--download-cr` 接受 `gtfs`（GTFS）、`railgo` 和 `lltskb`。车次日期默认使用本机当天，可用 `--train-date=YYYY-MM-DD` 指定开行日。发布结果写入共享目录 `local/published/`，可使用 `npm run preprocess:validate` 执行三项完整自检。
 - 完整参数、六阶段算法与缓存机制见[数据处理阶段](docs/data-pipeline/data-process-stages.md)及 [CR 数据获取](docs/data-pipeline/cr-download.md#获取与缓存)。
 
 ## 独立核心库（`@ocrim/core`）

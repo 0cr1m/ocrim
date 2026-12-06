@@ -6,7 +6,6 @@ import type { RoutePathSelection } from '../presentation/routeTypes.ts';
 /** 地图点击转换后的功能动作。 */
 export type MapFeatureAction =
   | { kind: 'none' }
-  | { kind: 'rail'; id: string }
   | { kind: 'way'; id: number }
   | { kind: 'station'; id: string }
   | { kind: 'train'; trainId: string };

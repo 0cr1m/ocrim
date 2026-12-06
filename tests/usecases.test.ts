@@ -1,5 +1,6 @@
 import type { PresentedTransferResult as TransferResultItem } from '../src/presentation/transferTypes.ts';
-import { buildDisplayPathSelection } from '../src/presentation/route.ts';
+import { buildDisplayPathSelection, buildMergedTimelineItems } from '../src/presentation/route.ts';
+import type { RouteDisplayModes } from '../src/presentation/routeTypes.ts';
 import { withTemporaryRailgoSelection } from '../src/presentation/temporaryRailgoGeometry.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ import { owned } from '../core/internal/runtime.ts';
 import { ensureRouteCore } from '../core/runtime.ts';
 import { buildTransferCalcOptions } from '../src/features/transfer/transfer.viewmodels.ts';
 import { buildExpandedTransferPreview, buildTransferCalculationResult } from '../src/features/transfer/transferUseCases.ts';
-import type { CoreRuntime } from '../core/index.ts';
+import { queryTrainsByWayPoint, type CoreRuntime } from '../core/index.ts';
 import type { TrainFilterMap, TrainRecord } from '../core/types.ts';
 
 function createCoreFixture(params: {
@@ -70,6 +71,23 @@ function createLazyRouteFixture(publishedRoute = true, extraTrainFields: Record<
     trains: { trainsMap: new Map([['CR:K1', train]]), trainIdsByName: new Map([['K1', ['CR:K1']]]) },
   });
 }
+
+test('the timeline attaches the timetable to the scheduled reversal after passing the same station', () => {
+  const modes: RouteDisplayModes = [[], [], [
+    ['s', '甲', 'CR:甲'], ['p', '乙', 'CR:乙'], ['sr', '乙', 'CR:乙'], ['s', '丙', 'CR:丙'],
+  ]];
+  const items = buildMergedTimelineItems(modes, 2, [
+    { station: '甲', stationId: 'CR:甲', arrive: 0, leave: 0 },
+    { station: '乙', stationId: 'CR:乙', arrive: 10, leave: 28 },
+    { station: '丙', stationId: 'CR:丙', arrive: 40, leave: 40 },
+  ]);
+  assert.deepEqual(items, [
+    { type: 's', name: '甲', isStop: true, arrive: 0, leave: 0 },
+    { type: 'p', name: '乙', isStop: false },
+    { type: 'sr', name: '乙', isStop: true, arrive: 10, leave: 28 },
+    { type: 's', name: '丙', isStop: true, arrive: 40, leave: 40 },
+  ]);
+});
 
 test('buildDisplayPathSelection returns expanded nodes, arrow groups and deduped labels', () => {
   const core = createCoreFixture({
@@ -199,6 +217,49 @@ test('buildWaySearchResult exposes all unique source OSM way IDs for clicked way
   assert.ok(result.infoPayload);
   assert.deepEqual(result.infoPayload.osmWayIds, [123456, 789012]);
   assert.equal(result.infoPayload.trains[0]?.type, 'CR400AF');
+});
+
+test('way detail merges parallel-track trains by ID and counts their directions relative to the selected track', () => {
+  const track = (start: Coord2D, end: Coord2D, startId: number, endId: number): MWay => ({
+    tags: { name: '测试线' }, len: 1,
+    endpos: [[startId, 180], [endId, 0]], ways: [{ tag: 'N', nodes: [start, end] }],
+  });
+  const makeTrain = (name: string, departure: number, path: RoutePathItem[]): TrainRecord => ({
+    id: `CR:${name}`, name, network: 'CR', type: 'CR400AF',
+    stops: [
+      { stationId: 'CR:甲', station: '甲', arrive: departure, leave: departure },
+      { stationId: 'CR:乙', station: '乙', arrive: departure + 20, leave: departure + 20 },
+    ],
+    route: { paths: [path], dists: [path.length] },
+  });
+  const trains = [
+    makeTrain('G1', 100, [[7, 0]]),
+    makeTrain('G2', 40, [[8, 0], [9, 1]]),
+    makeTrain('G3', 70, [[8, 0], [7, 0]]),
+  ];
+  const core = createCoreFixture({
+    rail: { waysMap: new Map([
+      [7, { ...track([0, 0], [1000, 0], 0, 1), neighbour: [8, 9, 8, 999, 7] }],
+      [8, track([1000, 10], [0, 10], 3, 2)],
+      [9, track([0, 20], [1000, 20], 4, 5)],
+    ]) },
+    trains: {
+      trainsMap: new Map(trains.map((train) => [train.id, train])), trainIdsByName: new Map(),
+    },
+  });
+  const point: Coord2D = [250, 0];
+  assert.equal(queryTrainsByWayPoint(core, 7, point).trainsWithNeighbours, undefined);
+
+  const detail = buildWaySearchResult({ core, wayIds: [7], selectedCoordinate: point }).infoPayload;
+  assert.deepEqual(detail?.trains.map((train) => train.name), ['G3', 'G1']);
+  assert.deepEqual(detail?.trainDirectionCounts.map(({ angle, count }) => [angle, count]), [[180, 0], [0, 2]]);
+  const combined = detail?.trainsWithNeighbours;
+  assert.deepEqual(combined?.trains.map(({ name, passTime, directionAngle }) => [name, passTime, directionAngle]), [
+    ['G2', 48, 180], ['G3', 83, 0], ['G1', 105, 0],
+  ]);
+  assert.deepEqual(combined?.trainDirectionCounts.map(({ angle, count }) => [angle, count]), [[180, 2], [0, 2]]);
+  assert.deepEqual(queryTrainsByWayPoint(core, 7, null, { includeNeighbours: true }).trainsWithNeighbours
+    ?.map(({ name, passTime }) => [name, passTime]), [['G1', null], ['G2', null], ['G3', null]]);
 });
 
 test('rail and way details use endpoint data without building the route graph', () => {

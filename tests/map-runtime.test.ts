@@ -31,6 +31,7 @@ import type { MapFeatureAction } from '../src/map/ports.ts';
 import { OLMap } from '../src/map/OpenLayersMap.ts';
 import type { RoutePathSelection } from '../src/presentation/routeTypes.ts';
 import { compareTemporaryPolylines } from '../src/presentation/temporaryRailgoComparison.ts';
+import type { Coord2D, MWay } from '../core/index.ts';
 
 // 高亮与标注
 /** 构造可检查强高亮与柔化上下文 source 的最小地图运行时。 */
@@ -539,6 +540,34 @@ test('map events adapt OpenLayers features to plain actions and copied coordinat
   feature.set('id', 'CR:G1@1');
   handlers.get('click')?.({ ...createClickEvent(1400), coordinate: [NaN, 20] } as MapBrowserEvent<PointerEvent>);
   assert.deepEqual(received[1], { action: { kind: 'train', trainId: 'CR:G1' }, coordinate: null });
+});
+
+test('simplified railway clicks select the nearest represented way and detailed clicks use the hit way ID', () => {
+  const { handlers, map } = createMapEventHarness();
+  const feature = new Feature({ type: 'SL', id: '测试线', wayReferences: [[[42, 0, 0, 1], [0, 1]]] });
+  map.forEachFeatureAtPixel = () => feature as never;
+  const makeWay = (...segments: Coord2D[][]): MWay => ({
+    ways: segments.map(nodes => ({ nodes, tag: 'N' })), tags: {}, endpos: [], len: 1,
+  });
+  const waysMap = new Map([
+    [42, makeWay([[0, 10], [20, 10]], [[0, 20], [20, 20]])],
+    [0, makeWay([[0, 22], [20, 22]])],
+  ]);
+  const actions: MapFeatureAction[] = [];
+  const lifecycle = createMapEventLifecycle({
+    mapService: { get: () => ({
+      olmap: map as never, core: { rail: { waysMap } }, refresh: () => undefined,
+      softenHighlight: () => false, clearContextHighlight: () => false,
+    }) },
+    handleMapAction: (action) => { actions.push(action); return false; },
+  });
+
+  lifecycle.registerMapEvents();
+  handlers.get('click')?.(createClickEvent(1000));
+  handlers.get('click')?.({ ...createClickEvent(1400), coordinate: [10, 10] } as MapBrowserEvent<PointerEvent>);
+  feature.setProperties({ type: 'DL', id: 12 });
+  handlers.get('click')?.(createClickEvent(1800));
+  assert.deepEqual(actions, [{ kind: 'way', id: 0 }, { kind: 'way', id: 42 }, { kind: 'way', id: 12 }]);
 });
 
 /** 构造带可控时间戳的地图点击事件。 */

@@ -2,15 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import type { Readable } from 'node:stream';
 import axios from 'axios';
 import { writeDownloadJsonAtomic } from './download-cache.ts';
 import { extractRailgoDatabase } from './railgo-archive.ts';
-import { parseRailgoTrainNumbers } from './railgo-train-numbers.ts';
 import { validateTrainDate } from './pipeline-options.ts';
-import type { CrSourceTrain, CrSourceStation } from '../contracts.ts';
 
 export const GTFS_REPOSITORY = 'https://github.com/wensimehrp/chinese-railway-gtfs';
 export const GTFS_RELEASE_API = 'https://api.github.com/repos/wensimehrp/chinese-railway-gtfs/releases/latest';
@@ -19,7 +16,7 @@ const DOWNLOAD_URL = 'https://gateway.zenglingkun.cn/api/v2/url/db';
 
 export interface CrSourceTransport {
   getJson(url: string): Promise<unknown>;
-  download(url: string, destination: string): Promise<void>;
+  download(url: string, destination: string, onProgress?: (received: number, total?: number) => void): Promise<void>;
 }
 
 /** 连接重置或上游 5xx 最多尝试三次；格式、磁盘、认证和限流错误直接失败。 */
@@ -43,11 +40,13 @@ export const crSourceTransport: CrSourceTransport = {
         headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' } })).data);
     } catch { throw new Error('CR 来源元数据获取失败，请稍后重试。'); }
   },
-  async download(url, destination) {
+  async download(url, destination, onProgress) {
     try {
       await retrySourceIo(async () => {
         const response = await axios.get<Readable>(url, { responseType: 'stream', timeout: 60000,
-          signal: AbortSignal.timeout(10 * 60 * 1000), headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' } });
+          signal: AbortSignal.timeout(10 * 60 * 1000), headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' },
+          ...(onProgress && { onDownloadProgress: ({ loaded, total }) => onProgress(loaded, total) }),
+        });
         const output = fs.createWriteStream(destination, { flags: 'wx' });
         let ownsFile = false;
         output.once('open', () => { ownsFile = true; });
@@ -158,38 +157,4 @@ export async function prepareCrSource(directory: string, source: 'gtfs' | 'railg
       cleanup() { fs.rmSync(staging, { recursive: true, force: true }); },
     };
   } catch (error) { fs.rmSync(staging, { recursive: true, force: true }); throw error; }
-}
-
-/** 按稳定 trip_id/code 精确关联，不使用 RailGo 的开行日或停站过滤 GTFS。 */
-export function supplementRailgo(file: string, schedule: Record<string, CrSourceTrain>, stations: Record<string, CrSourceStation>): {
-  matchedTrains: number; trainsWithCar: number; missingTrainCodes: string[]; missingStationInfo: string[];
-} {
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') throw new Error('RailGo SQLite 完整性检查失败。');
-    const query = db.prepare('SELECT numberFull, car, carOwner, runner, bureauName, type FROM trains WHERE code = ?');
-    const result = { matchedTrains: 0, trainsWithCar: 0, missingTrainCodes: [] as string[], missingStationInfo: [] as string[] };
-    for (const [primary, train] of Object.entries(schedule)) {
-      const row = query.get(train.railgoCode);
-      if (!row) { result.missingTrainCodes.push(train.railgoCode); continue; }
-      result.matchedTrains++;
-      const numberFull = parseRailgoTrainNumbers(row.numberFull, primary);
-      if (numberFull) train.numberFull = numberFull;
-      for (const [from, to] of [['car', 'car'], ['carOwner', 'carOwner'], ['runner', 'runner'], ['bureauName', 'bureauName'], ['type', 'serviceType']] as const) {
-        const value = row[from];
-        if (typeof value === 'string' && value.trim()) train[to] = value.trim();
-      }
-      if (train.car) { train.type = train.car; result.trainsWithCar++; }
-    }
-    const stationQuery = db.prepare('SELECT pinyin, pinyinTriple, city FROM stations WHERE telecode = ?');
-    for (const [name, station] of Object.entries(stations)) {
-      const row = stationQuery.get(station.telecode);
-      if (!row) { result.missingStationInfo.push(name); continue; }
-      for (const [from, to] of [['pinyin', 'pinyin'], ['pinyinTriple', 'pinyin_short'], ['city', 'cityName']] as const) {
-        const value = row[from];
-        if (!station[to] && typeof value === 'string' && value.trim()) station[to] = value.trim();
-      }
-    }
-    return result;
-  } finally { db.close(); }
 }

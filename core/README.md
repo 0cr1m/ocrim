@@ -62,7 +62,7 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 | `replaceTrainsAsync(core, scheduleOrNull, { yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
 | `getTrainByReference(core, reference)` | 唯一 ID 优先；名称歧义或不存在返回 `null` |
 | `queryTrainsByStation(core, groups)` | 查询按顺序经过各站点组的车次；无匹配返回空数组 |
-| `queryTrainsByWayPoint(core, wayId, coordinate)` | 返回 `{ pointProjection, trains }`；坐标可为 `null` |
+| `queryTrainsByWayPoint(core, wayId, coordinate, { includeNeighbours? }?)` | 返回 `{ pointProjection, trains }`。坐标可为 `null`。启用合并且有并行轨道时，同时返回以当前路段为方向基准的 `trainsWithNeighbours`。 |
 | `getTrainPositions(core, reference, timeMinutes)` | 计算跨日位置；不运行或非有限时间返回空数组 |
 | `findShortestPath(core, stopNodeGroups, highSpeed)` | 先检查物理端点连通性，按需建图；返回路径、距离与评分，不可达返回 `null` |
 | `transferCalculate(core, request)` | 使用当前实例的时刻表返回只读换乘方案；非法数值参数抛出 `RangeError` |
@@ -99,6 +99,8 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 
 - `prepareRoute(core)`：导出独立、可 `structuredClone/postMessage` 的最小搜索数据。包含坐标、边长、车站节点和图；修改副本不会影响实例。
 - `findShortestPathOnRoute(prepared, groups, highSpeed)`：供 Worker 读取准备好的图执行完整寻路，返回只读结果，不修改输入。
+
+命中下一中间站的候选节点时，寻路同时比较在该节点停靠和继续通过的路线。只有本次选定的停靠节点出发时，换向按停站换向计价。
 - `createRouteValidator(core)`：创建复用内部连通性索引的预检函数。调用 `validate(groups, highSpeed)` 返回第一个确定不连通的区间下标；`null` 表示仍须运行完整寻路。
 
 准备数据的具体图形状只用于路由传输契约，普通应用无需读取。列车标签、重心标注、随机车次选择、颜色、时间轴、地图要素和 UI 状态由调用方处理。

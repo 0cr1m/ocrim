@@ -375,6 +375,30 @@ test('station table and arrival range share a cached sort that updates with dire
   assert.deepEqual(harness.actions.trainArrivalRangeStationIds.value, []);
 });
 
+test('multistation sorting toggles by elapsed time across midnight and keeps missing durations last', () => {
+  const core = createSearchCore();
+  const train = core.trains!.trainsMap.get('CR:G1')!;
+  const row = (trainId: string, leave: number, arrive: number): StationTableRow => ({
+    train, trainId, trainName: trainId, from: '甲站', to: '乙站', leave, arrive,
+  });
+  const harness = createActionsHarness(core, {
+    mode: 'table', name: '甲站 - 乙站', tableMode: 'multistation', sortBy: 'leave', sortDir: 'asc',
+    trainTable: {
+      sameDay: row('sameDay', 480, 720),
+      overnight: row('overnight', 1380, 30),
+      multiDay: row('multiDay', 300, 1850),
+      missing: row('missing', 420, NaN),
+    },
+  });
+  const sortedIds = () => harness.actions.sortedTrainRows.value.map(({ trainId }) => trainId);
+
+  assert.deepEqual(sortedIds(), ['multiDay', 'missing', 'sameDay', 'overnight']);
+  harness.actions.toggleSort('duration');
+  assert.deepEqual(sortedIds(), ['overnight', 'sameDay', 'multiDay', 'missing']);
+  harness.actions.toggleSort('duration');
+  assert.deepEqual(sortedIds(), ['multiDay', 'sameDay', 'overnight', 'missing']);
+});
+
 test('separate direction filters combine both sides, gate endpoints and retain each mode selection', () => {
   const core = createSearchCore();
   const train = core.trains!.trainsMap.get('CR:G1')!;

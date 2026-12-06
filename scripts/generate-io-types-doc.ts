@@ -64,7 +64,7 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'features/search/railwayViewModels.ts',
     input: '线路路段、站点和列车查询结果',
-    output: '调用 Core analysis 拓扑后生成视觉排序、投影、标注点与线路/路段详情模型',
+    output: '调用 Core analysis 拓扑后生成线路详情，以及路段原轨道和并行轨道合并后的车次列表与方向统计',
     sideEffects: '按铁路数据身份弱缓存并冻结端点连接索引，不构建寻路图',
   },
   {
@@ -280,12 +280,12 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'shared/formatters.ts',
     input: '时间/时长/角度数值',
-    output: '格式化字符串',
+    output: '格式化字符串、支持跨天的区间耗时分钟数',
     sideEffects: '无（纯函数）',
   },
   {
     file: 'features/search/search.viewmodels.ts',
-    input: '站点查询表、车次记录、筛选条件',
+    input: '站点查询表、车次记录、筛选条件与排序选项（到达、出发、区间耗时）',
     output: '搜索域展示模型（table/train）',
     sideEffects: '无（纯函数）',
   },
@@ -303,8 +303,8 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'map/layers/simplifiedLineLayer.ts',
-    input: '铁路图、图层状态与配色方案',
-    output: '简化线路与 Canvas 矢量图层',
+    input: '铁路图、图层状态与配色方案；路段命中查询接收简化要素引用与点击坐标',
+    output: '简化线路、带原始路段引用的 Canvas 矢量图层及最近路段 ID',
     sideEffects: '写入简化线路与 feature 索引',
   },
   {
@@ -322,7 +322,7 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'presentation/route.ts',
     input: '路径结果、站点映射、线路几何',
-    output: '路径域展示模型（route/timeline/path）',
+    output: '路径域展示模型（route/timeline/path），时间轴在区间停站边界匹配时刻表',
     sideEffects: '无（纯函数）',
   },
   {
@@ -364,7 +364,7 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'presentation/stationTypes.ts',
     input: 'core 列车类型',
-    output: '车站分组、筛选、方向与表格展示契约',
+    output: '车站分组、筛选、方向与表格展示和排序契约',
     sideEffects: '无',
   },
   {
@@ -495,8 +495,8 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'map/runtime/eventLifecycle.ts',
-    input: '地图实例、图层状态与顶层动作回调',
-    output: '点击事件到 `MapFeatureAction` 与独立坐标的转换及事件解绑函数',
+    input: '地图实例、铁路路段索引与顶层动作回调',
+    output: '点击事件到 `MapFeatureAction` 与独立坐标的转换及事件解绑函数；简化线路点击解析为最近的组成路段',
     sideEffects: '注册/注销地图点击与视口移动事件监听',
   },
   {

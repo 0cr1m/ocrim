@@ -492,28 +492,12 @@
 
 .info-cards-root .station-train-type-filters {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  min-width: 0;
-  padding-block: 3px;
-  margin-block: -3px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
-.info-cards-root .station-train-type-filters::-webkit-scrollbar {
-  display: none;
-}
-
-.info-cards-root .station-train-type-options {
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-}
-
-.info-cards-root .station-filter-divider {
-  flex: 0 0 auto;
-  height: 16px;
-  border-left: 1px solid #cbd5e1;
+.info-cards-root .station-query-summary + .station-filters > .station-train-type-filters {
+  margin-top: 8px;
 }
 
 .info-cards-root .station-direction-option {
@@ -764,7 +748,7 @@
   min-width: 0;
   max-width: calc(100% - 46px);
   color: #2563eb;
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   line-height: 1.12;
   text-decoration: none;
@@ -789,14 +773,14 @@
 .info-cards-root .showstation-card-model-inline {
   max-width: 100%;
   color: #64748b;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1.1;
 }
 
 .info-cards-root .showstation-card-station-inline {
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
 }
@@ -812,11 +796,8 @@
   gap: 8px;
   min-width: 0;
   color: #334155;
+  font-size: 13px;
   font-weight: 700;
-}
-
-.info-cards-root .showstation-card-route {
-  font-size: 14px;
 }
 
 .info-cards-root .showstation-card-place {
@@ -853,7 +834,7 @@
 
 .info-cards-root .showstation-card-time-line.is-primary .showstation-card-time-value {
   color: #1e293b;
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.03em;
@@ -861,20 +842,20 @@
 
 .info-cards-root .showstation-card-time-line.is-primary .showstation-card-time-suffix {
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 
 .info-cards-root .showstation-card-time-line.is-secondary .showstation-card-time-value {
   color: #64748b;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
 
 .info-cards-root .showstation-card-time-line.is-secondary .showstation-card-time-suffix {
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -884,7 +865,7 @@
 
 .info-cards-root .showstation-card-status-text {
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
@@ -1367,7 +1348,6 @@
     font-size: 11px;
   }
 
-  .info-cards-root .showstation-card-code a,
   .info-cards-root .showstation-side-time {
     font-size: 20px;
   }
@@ -1381,7 +1361,7 @@
   }
 
   .info-cards-root .showstation-card-route {
-    font-size: 13px;
+    font-size: 12px;
   }
 
   .info-cards-root .showstation-card-code-meta {
@@ -1390,11 +1370,6 @@
 
   .info-cards-root .showstation-card-model-inline {
     max-width: 9em;
-    font-size: 10px;
-  }
-
-  .info-cards-root .showstation-card-station-inline {
-    font-size: 11px;
   }
 
   .info-cards-root .station-query-filter-btn {
@@ -1411,20 +1386,12 @@
   }
 
   .info-cards-root .showstation-card-time-line.is-primary .showstation-card-time-value {
-    font-size: 18px;
+    font-size: 17px;
   }
 
-  .info-cards-root .showstation-card-time-line.is-primary .showstation-card-time-suffix,
-  .info-cards-root .showstation-card-time-line.is-secondary .showstation-card-time-value,
   .info-cards-root .showstation-center-duration,
   .info-cards-root .showstation-side-station {
     font-size: 11px;
-  }
-
-  .info-cards-root .showstation-card-time-line.is-secondary .showstation-card-time-suffix,
-  .info-cards-root .showstation-card-status-text {
-    font-size: 11px;
-    font-weight: 600;
   }
 
   .info-cards-root .showstation-card-multi {

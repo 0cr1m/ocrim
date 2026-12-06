@@ -86,7 +86,6 @@ export function allocateRouteSearchSlot(workspace: RouteSearchWorkspace, stop: n
     const flags = new Uint8Array(capacity); flags.set(workspace.flags); workspace.flags = flags;
   }
   workspace.used += 1;
-  workspace.slotsByStop[stop]!.set(arrival, slot);
   workspace.scores[slot] = Infinity;
   workspace.parents[slot] = -1;
   workspace.arrivals[slot] = arrival;

@@ -1,5 +1,5 @@
 /**
- * TEMP_RAILGO_GEOMETRY：临时参考几何。删除本文件及阶段 5 的同名接入即可停止发布。
+ * TEMP_RAILGO_GEOMETRY：阶段 5 显式开启时写入的临时参考几何。
  * 原始 route 是 GCJ-02 经纬度；转换为 WGS84 后投影到地图的 EPSG:3857。
  * 只写 __temporaryRailgoGeometry 扩展字段，不替换 OSM route 或参与寻路、距离和位置计算。
  */

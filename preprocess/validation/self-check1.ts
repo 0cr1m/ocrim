@@ -3,22 +3,25 @@ import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 import type { CoreRuntime } from '../../core/index.ts';
 
-type ReversalWarning = [trainId: string, stationName: string | undefined];
+type NonStopReversalWarning = [trainId: string, stationName: string | undefined];
+type ShortDwellReversalWarning = [trainId: string, stationName: string, duration: string];
 type SpeedWarning = [trainId: string, speedKmh: number, stationPair: string];
 
 export interface RouteDiagnostics {
-  revWarningList: ReversalWarning[];
+  nonStopReversalWarningList: NonStopReversalWarning[];
+  shortDwellReversalWarningList: ShortDwellReversalWarning[];
   speedWarningList: SpeedWarning[];
 }
 
 /**
- * 功能：纯函数收集车次路线的非停站换向与区间旅速异常。
+ * 功能：纯函数收集非停站换向、停站时间不超过 10 分钟的换向与区间旅速异常。
  * 输入：已标准化的铁路与车次运行时；输出：换向和速度告警列表。
  * 边界：无 route 的车次忽略，缺少 trains runtime 时抛错；告警本身不终止流水线。
  * 副作用：无；仅排序本次返回的换向列表，不修改路线或时刻表。
  */
 export function collectRouteDiagnostics(core: Pick<CoreRuntime, 'rail' | 'trains'>): RouteDiagnostics {
-  const revWarningList: ReversalWarning[] = [];
+  const nonStopReversalWarningList: NonStopReversalWarning[] = [];
+  const shortDwellReversalWarningList: ShortDwellReversalWarning[] = [];
   const speedWarningList: SpeedWarning[] = [];
   if (!core.trains) throw new Error('self-check1 requires trains runtime');
 
@@ -32,15 +35,25 @@ export function collectRouteDiagnostics(core: Pick<CoreRuntime, 'rail' | 'trains
         const [nodeId, kind] = path[index]!;
         if (kind === 3) {
           const stationId = core.rail.stationNodes.get(nodeId);
-          revWarningList.push([trainId, stationId ? core.rail.stationsById.get(stationId)?.name : undefined]);
+          nonStopReversalWarningList.push([trainId, stationId ? core.rail.stationsById.get(stationId)?.name : undefined]);
         }
       }
     }
 
     for (let index = 1; index < schedule.length; index += 1) {
-      const dist = route.dists[index - 1];
       const currentStop = schedule[index];
       const previousStop = schedule[index - 1];
+      // 停站换向标记在该站出发的区间首项，按停站下标关联以区分重复停靠。
+      if (currentStop && index < schedule.length - 1 && route.paths[index]?.[0]?.[1] === 3) {
+        // GTFS 的秒数转为分钟后可能有浮点误差，按来源允许的秒精度比较。
+        const dwellSeconds = Math.round((currentStop.leave - currentStop.arrive) * 60);
+        if (dwellSeconds >= 0 && dwellSeconds <= 10 * 60) {
+          const minutes = Number((dwellSeconds / 60).toFixed(2));
+          shortDwellReversalWarningList.push([trainId, currentStop.station, `${minutes} min`]);
+        }
+      }
+
+      const dist = route.dists[index - 1];
       if (dist === undefined || !currentStop || !previousStop) continue;
       const time = currentStop.arrive - previousStop.leave;
       const speedKmh = dist / time * 60;
@@ -50,8 +63,10 @@ export function collectRouteDiagnostics(core: Pick<CoreRuntime, 'rail' | 'trains
       }
     }
   }
-  revWarningList.sort((first, second) => (first[1] ?? '').localeCompare(second[1] ?? ''));
-  return { revWarningList, speedWarningList };
+  for (const warnings of [nonStopReversalWarningList, shortDwellReversalWarningList]) {
+    warnings.sort((first, second) => (first[1] ?? '').localeCompare(second[1] ?? ''));
+  }
+  return { nonStopReversalWarningList, shortDwellReversalWarningList, speedWarningList };
 }
 
 /**
@@ -60,12 +75,13 @@ export function collectRouteDiagnostics(core: Pick<CoreRuntime, 'rail' | 'trains
  * 边界：超过 100 项不截断，Infinity 等异常数值仍保留原样；无副作用。
  */
 export function formatRouteDiagnostics(diagnostics: RouteDiagnostics): string {
-  const { revWarningList, speedWarningList } = diagnostics;
+  const { nonStopReversalWarningList, shortDwellReversalWarningList, speedWarningList } = diagnostics;
   const speedTrainCount = new Set(speedWarningList.map(([trainId]) => trainId)).size;
   const options = { maxArrayLength: null, depth: null };
   return [
-    `路线诊断：换向告警 ${revWarningList.length} 项；速度告警 ${speedWarningList.length} 项，涉及 ${speedTrainCount} 个车次。`,
-    `revWarningList: ${inspect(revWarningList, options)}`,
+    `路线诊断：非停站换向告警 ${nonStopReversalWarningList.length} 项；短停站换向告警 ${shortDwellReversalWarningList.length} 项；速度告警 ${speedWarningList.length} 项，涉及 ${speedTrainCount} 个车次。`,
+    `nonStopReversalWarningList: ${inspect(nonStopReversalWarningList, options)}`,
+    `shortDwellReversalWarningList: ${inspect(shortDwellReversalWarningList, options)}`,
     `speedWarningList: ${inspect(speedWarningList, options)}`,
   ].join('\n');
 }

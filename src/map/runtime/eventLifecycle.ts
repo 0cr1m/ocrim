@@ -1,4 +1,6 @@
 import { classifyMapFeatureAction } from '../viewModels.ts';
+import { findClosestSimplifiedWay } from '../layers/simplifiedLineLayer.ts';
+import type { LayerCoreRuntime, SimplifiedWayReference } from '../layers/layerTypes.ts';
 import type { MapFeatureAction } from '../ports.ts';
 import { unByKey } from 'ol/Observable.js';
 import { debugLog } from '../../shared/logger.ts';
@@ -14,6 +16,7 @@ type ServiceSlot<T> = { get: () => T | null };
 
 interface MapEventRuntime {
   olmap: OLMap;
+  core: { rail: Pick<LayerCoreRuntime['rail'], 'waysMap'> } | null;
   refresh: () => void;
   refreshTextLabels?: () => void;
   softenHighlight: () => boolean;
@@ -89,8 +92,20 @@ export function createMapEventLifecycle(params: MapEventLifecycleParams) {
         }
       );
 
+      const coordinate = toCoord2D(evt.coordinate);
+      const featureType = feature?.get('type');
+      let featureId: unknown = feature?.get('id');
+      if (featureType === 'SL') {
+        const wayReferences = feature?.get('wayReferences') as SimplifiedWayReference[][] | undefined;
+        const waysMap = mapRuntime.core?.rail.waysMap;
+        featureId = wayReferences && waysMap && coordinate
+          ? findClosestSimplifiedWay(wayReferences, waysMap, coordinate)
+          : undefined;
+      }
+      const action = classifyMapFeatureAction(featureType, featureId);
+
       mapRuntime.softenHighlight();
-      if (!handleMapAction(classifyMapFeatureAction(feature?.get('type'), feature?.get('id')), toCoord2D(evt.coordinate))) {
+      if (!handleMapAction(action, coordinate)) {
         mapRuntime.refresh();
       }
     });

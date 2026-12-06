@@ -54,6 +54,8 @@ type CoreOrRail = RouteCompatibleRuntime | RouteRailCore;
 type PriorityEntry = [number, number, number, number]; // f、g、状态槽位、实际到达角度
 
 const comparePriorityEntries = (a: PriorityEntry, b: PriorityEntry): boolean => a[0] < b[0];
+const REVERSED = 2;
+const AT_SCHEDULED_STOP = 4;
 
 /**
  * 功能：从 core 或兼容对象中读取 rail 数据。
@@ -235,7 +237,9 @@ function getFixedWayLevel(
     name === '南昆客专线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '昆明南'), 90, -50, 18050) || // 昆明南以北18km
     name === '南昆客专线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '南宁'), 0, -5050, 50) || // 南宁以西5km
     name === '南广线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '南宁东'), 0, -12050, 50) || // 南宁东以西12km
+    name === '渝厦高速线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '张家界西'), 0, 50, 130050) || // 张家界西以东130km（到常德）
     name === '盘营高速线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '盘锦北'), 0, -50, 5050) || // 盘锦北以东5km
+    name === '京哈高速线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '哈尔滨'), 90, -5050, 50) || // 哈尔滨以南5km
     name === '济青高速线' && isWayInProjectionRange(core, way, stationCentroids, createStationId('CR', '胶州北'), 90, -40050, 50) // 胶州北以南40km
     // 90: 南- 北+
     // 0: 东+ 西-
@@ -243,7 +247,9 @@ function getFixedWayLevel(
 
   if (['京广线', '京沪线', '陇海线', '沪昆线'].includes(name)) return [0.9, 1.5];
   if (name === '怀衡线') return [1.25, 1.5];
-  if (['昌九城际线', '石太客专线', '石济客专线', '胶济客专线', '兰新客专线', '京包客专线', '安六客专线', '渝厦高速线', '青荣城际线', '巴南高速线', '柳南客专线'].includes(name)) return WAYLEVEL_SHARED1; // 这些线路可走普速列车
+  if (name === '成贵客专线') return [Infinity, 0.95];
+
+  if (['昌九城际线', '石太客专线', '石济客专线', '胶济客专线', '兰新客专线', '京包客专线', '安六客专线', '青荣城际线', '巴南高速线', '柳南客专线'].includes(name)) return WAYLEVEL_SHARED1; // 这些线路可走普速列车
   if (name === '南广线' || name.endsWith('高速线') || name.endsWith('客专线') || name.endsWith('城际线')) return WAYLEVEL_HIGHSPEED_ONLY;
   return undefined;
 }
@@ -372,7 +378,7 @@ function shortestPathOnPreparedGraph(
 ): ShortestPathResult | null {
   const rail = getRailCore(core);
   const route = core.route;
-  const Reverse_Penalty = 25; // 停站换向惩罚（分钟）
+  const Reverse_Penalty = 15; // 停站换向惩罚（分钟）
   const Reverse_Unstop_Penalty = 50; // 越行站点换向惩罚（分钟）
   const speedIndex = highSpeed ? 1 : 0;
   if (stopCoors.length < 2 || stopCoors.some((nodes) => nodes.length === 0)) return null;
@@ -401,13 +407,27 @@ function shortestPathOnPreparedGraph(
   const { index, workspace } = acquireRouteSearchState(route.adjacencyList, stopCoors.length);
   try {
     const Q = new FastPriorityQueue<PriorityEntry>(comparePriorityEntries);
+    const finalStop = stopCoors.length - 1;
+
+    const offerArrival = (stopIndex: number, arrival: number, score: number, parent: number, flags: number, angle: number): void => {
+      const slots = workspace.slotsByStop[stopIndex]!;
+      // 同一来向的区间内通过和本次停靠有不同的换向代价，保留独立状态。
+      const key = (flags & AT_SCHEDULED_STOP) !== 0 ? -arrival - 1 : arrival;
+      const previous = slots.get(key);
+      if (!(score < (previous === undefined ? Infinity : workspace.scores[previous]!))) return;
+      const slot = previous ?? allocateRouteSearchSlot(workspace, stopIndex, arrival);
+      if (previous === undefined) slots.set(key, slot);
+      workspace.scores[slot] = score;
+      workspace.parents[slot] = parent;
+      workspace.flags[slot] = flags;
+
+      const targetStop = parent === -1 ? 1 : workspace.stopIndices[parent]! + 1;
+      const estimate = getHeuristicDistanceToStop(index.nodes[arrival]!, targetStop) + suffixSum[targetStop]!;
+      Q.add([score + estimate, score, slot, angle]);
+    };
 
     for (const start of stopCoors[0]!) { // 初始化起点
-      const arrival = internRouteArrival(index, start, -1);
-      const slot = workspace.slotsByStop[0]!.get(arrival) ?? allocateRouteSearchSlot(workspace, 0, arrival);
-      workspace.scores[slot] = 0;
-      const h = getHeuristicDistanceToStop(start, 1) + suffixSum[1];
-      Q.add([h, 0, slot, 0]);
+      offerArrival(0, internRouteArrival(index, start, -1), 0, -1, AT_SCHEDULED_STOP, 0);
     }
 
     while (!Q.isEmpty()) { // A* 主循环
@@ -429,9 +449,11 @@ function shortestPathOnPreparedGraph(
       const opt_G = workspace.scores[slot]!;
       if (opt_G < cur_G) continue; // 已经有更优路径到达该状态
 
-      if (cur_i == stopCoors.length - 1) { // 到达终点
+      if (cur_i === finalStop) { // 到达终点
         return reconstructPath(core, index, workspace, slot, cur_node, cur_G);
       }
+      const atScheduledStop = (workspace.flags[slot]! & AT_SCHEDULED_STOP) !== 0;
+      const nextStop = cur_i + 1;
 
       for (const edge of route.adjacencyList.get(cur_node) || []) { // 枚举下一条路径
         const { nxt_node, nxt_wayId, len, name, angin, angout, waylevel, direction, oneway } = edge;
@@ -442,7 +464,7 @@ function shortestPathOnPreparedGraph(
         let reversalPenalty = 0;
 
         if (cur_fromWay != -1 && (d1 < 180 - 60 || 180 + 60 < d1)) { // 换向
-          if (stopCoors[cur_i]!.includes(cur_node)) { // 停站换向
+          if (atScheduledStop) { // 停站换向
             reversalPenalty = Reverse_Penalty;
           } else if (rail.stationNodes.has(cur_node)) { // 技停换向
             reversalPenalty = Reverse_Unstop_Penalty;
@@ -458,20 +480,16 @@ function shortestPathOnPreparedGraph(
           ? (len * nameFactor + reversalPenalty) * directionFactor * distanceFactor
           : (travelCost * nameFactor + reversalPenalty * distanceFactor) * directionFactor;
 
-        const nxt_i = cur_i + (stopCoors[cur_i + 1]!.includes(nxt_node) ? 1 : 0); // 是否到达下一个车站
-        const nxt_arrival = internRouteArrival(index, nxt_node, nxt_wayId, edge);
-        const nextSlot = workspace.slotsByStop[nxt_i]!.get(nxt_arrival);
-        const nxt_G = nextSlot === undefined ? Infinity : workspace.scores[nextSlot]!; // 下一状态的当前最优得分
-        const alt_G = cur_G + adjustedLength; // 经过当前状态到达下一状态的得分
-        if (alt_G < nxt_G) { // 将当前路径放入优先队列
-          const targetSlot = nextSlot ?? allocateRouteSearchSlot(workspace, nxt_i, nxt_arrival);
-          workspace.parents[targetSlot] = slot; // 记录来源
-          workspace.flags[targetSlot] = direction | (reversalPenalty ? 2 : 0);
-          workspace.scores[targetSlot] = alt_G;
-
-          const fScore = alt_G + getHeuristicDistanceToStop(nxt_node, cur_i + 1) + suffixSum[cur_i + 1]!; // A*算法核心: f = g + h
-          Q.add([fScore, alt_G, targetSlot, angout]);
+        const nextArrival = internRouteArrival(index, nxt_node, nxt_wayId, edge);
+        const score = cur_G + adjustedLength;
+        const flags = direction | (reversalPenalty ? REVERSED : 0);
+        const reachesStop = stopCoors[nextStop]!.includes(nxt_node);
+        if (reachesStop) {
+          offerArrival(nextStop, nextArrival, score, slot, flags | AT_SCHEDULED_STOP, angout);
+          if (nextStop === finalStop) continue;
         }
+        // 中间站可以先通过一个候选节点，再在同站另一节点停靠。
+        offerArrival(cur_i, nextArrival, score, slot, flags, angout);
       }
     }
 
@@ -487,7 +505,7 @@ function shortestPathOnPreparedGraph(
     返回 Object { path: Array<Array<[Number, 0/1/2/3]>>, score: Number }
     path 数组的每一项表示相邻两站间路径的信息，格式为
       0/1 表示 way 的方向，0=正向，1=反向
-      2/3 表示越行站点，2=越行，3=不停站换向
+      2/3 表示站点，3=换向；区间首尾为实际停站边界
 
     举例
 
@@ -524,7 +542,7 @@ function reconstructPath(
     const id = index.ways[workspace.arrivals[slot]!]!;
     const flags = workspace.flags[slot]!;
     const direction = (flags & 1) as 0 | 1;
-    const reversed = (flags & 2) !== 0;
+    const reversed = (flags & REVERSED) !== 0;
     slot = parent;
 
     if (paths[waylevel] == null) {
