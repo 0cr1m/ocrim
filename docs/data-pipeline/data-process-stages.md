@@ -6,11 +6,12 @@
 
 `npm run preprocess -- --projectname=my-map` 按顺序执行 `data-process-0` 至 `data-process-5`，最后执行 `self-check1`（传 `--help` 可查看完整参数说明）。默认读取项目目录中已有的 OSM 与时刻表，常用参数如下：
 
-- **来源下载**：`--download-osm=osmium`、`--download-cr=gtfs`（兼容别名 `--download-cr=railgo`）、`--download-tr` 可在进入处理前执行指定下载器。
+- **来源下载**：`--download-osm=osmium`、`--download-cr=gtfs|railgo|lltskb`、`--download-tr` 可在进入处理前执行指定下载器。
 - **OSM 复用与重建**：与 `--download-osm=osmium` 配合时支持 `--osmium-skip-download`（仅使用本地 PBF）和 `--osmium-force`（重建过滤与区域 JSON）。
 - **车次日期**：下载车次时可传 `--train-date=YYYY-MM-DD`；省略时按本机当天查询。该参数不用于命名项目目录。
 - **缓存刷新**：`--refresh` 获取所选来源的新数据。CR 在下载、校验或转换失败时保留旧缓存和时刻表；OSM/TR 会先删除本来源的缓存与下载产物（无本地备份）。不指定时复用完整缓存、补齐缺失文件。`--refresh` 不能与 `--osmium-skip-download` 同时使用。
 - **仅下载**：`--download-only` 只运行选中的下载器，不进入处理阶段；至少需要指定一个下载来源。
+- **RailGo 轨迹对比**：默认关闭。仅在命令行添加 `--railgo-comparison` 时，阶段 5 才从项目的 RailGo 离线库读取并发布参考轨迹。
 - **Brotli 压缩级别**：
   - `npm run preprocess:br9 -- --projectname=my-map`：quality 9，优先处理速度，适合本地迭代。
   - `npm run preprocess:br11 -- --projectname=my-map`：quality 11，优先缩小发布体积，也是默认值。
@@ -22,8 +23,8 @@
 不带参数运行 `npm run preprocess`（或仅传 `--brotli-quality=9|11`，即直接运行 `npm run preprocess:br9` / `preprocess:br11`）会启动交互式菜单：
 
 - 先选择打开已有项目或新建项目，随后展示 `OSM → data-process-0.json`、`CR + TR → trains-0.json`、两者预处理产生 `.br` 的依赖关系（不列出内部 `data-process-1` 至 `5`），以及共享发布目录 `local/published/` 的现状（其中的 `.br` 不一定来自当前项目）。
-- 菜单项 `0 / 1 / 2` 分别处理 CR（GTFS + RailGo）、TR（TDX）与 OSM（osmium）：对应产物不存在时显示“下载”（复用完整缓存），已存在时显示“重新下载”（CR 先校验新快照再替换，OSM/TR 先删除本来源已有文件），进入日期与执行确认后下载并回到当前项目菜单。
-- 仅当 `data-process-0.json`、CR/TR 时刻表和 `trains-0.json` 均齐全时才显示菜单项 `3`（进行数据预处理），否则列出缺失文件；菜单项 `4` 退出。所有操作均展示完整命令并确认后才会执行。
+- 菜单项 `0 / 1 / 2` 分别处理 CR、TR（TDX）与 OSM（osmium）。CR 菜单可选 GTFS、RailGo 或路路通。缺少对应产物时显示“下载”并复用完整缓存，已有产物时显示“重新下载”。CR 先转换新快照再替换，OSM/TR 先删除本来源已有文件。确认下载后回到当前项目菜单。
+- 仅当 `data-process-0.json`、CR/TR 时刻表和 `trains-0.json` 均齐全时才显示菜单项 `3`（进行数据预处理），否则列出缺失文件。选中后直接显示待确认命令，Brotli 使用默认级别 11 或启动时显式指定的级别。菜单项 `4` 退出。
 
 ```text
 原始 OSM
@@ -186,7 +187,7 @@
 ### 拼音与补充资料
 
 - 读取 GTFS 与 RailGo 组合输出的 `station_info.json` 车站拼音；对于 TR/THSR 等数据源未提供拼音的实际停靠站，使用 `pinyin-pro` 及其官方繁体字典补齐无声调全拼和首字母。数据源已有字段优先，外部库只补缺失字段。
-- 如果项目有 RailGo 补充数据库，按 `railgoCode` 为匹配的 CR 车次补全号码，并将有效的参考轨迹写入扩展字段 `__temporaryRailgoGeometry`。正式运行路径与里程取自上一步的 OSM 寻路结果，详见[字段格式与路径对照](cr-download.md#临时路径对照temp_railgo_geometry)。
+- 如果项目有 RailGo 车次和数据库，按 `railgoCode` 为匹配的 CR 车次补全号码。显式传入 `--railgo-comparison` 时，写入有效的 `__temporaryRailgoGeometry`。默认发布时省略该字段，包括旧中间产物中的参考轨迹。正式运行路径与里程取自上一步的 OSM 寻路结果，详见[字段格式与路径对照](cr-download.md#临时路径对照temp_railgo_geometry)。
 - 补齐 OSM 和时刻表日期元数据，写出未压缩的 `data-process-5.json`。
 
 ### 发布编码与往返校验
@@ -213,14 +214,15 @@ node --import=tsx preprocess/pipeline/data-process-5.ts --projectname=my-map --b
 
 完整流水线最后执行 `self-check1`，从公开 Brotli 产物检查：
 
-- 是否存在在非停站车站换向的路径。
+- `nonStopReversalWarningList` 记录列车在时刻表未安排停靠的车站换向。
+- `shortDwellReversalWarningList` 记录列车在中间停站不超过 10 分钟时换向，时长以 `x min` 显示，最多保留两位小数。
 - 区间平均旅速是否超过该车次允许的验证速度。
 
-诊断使用纯函数收集并仅在末尾排序一次换向告警；控制台输出总项数、速度告警涉及的车次数及全部明细，超过 100 项也不会截断。告警保持非致命语义，不根据速度自动删除已寻路成功的车次。
+诊断使用纯函数收集，结束时分别对两类换向告警按站名排序。控制台输出各类告警项数、速度告警涉及的车次数及全部明细，超过 100 项也不会截断。告警保持非致命语义。
 
 更完整的人工验证可运行 `npm run preprocess:validate`，共用一次 Core 加载并依次执行三组自检：
 
-- `self-check1`：非停站换向与区间旅速超限检查。
+- `self-check1`：非停站换向、停站不超过 10 分钟的换向与区间旅速超限检查。
 - `self-check2`：检查连接多条命名线路的车站是否存在停站列车等级（高铁/普速）与经由列车等级不一致的情况。
 - `self-check3`：收集每个停站与该停站后首次经过车站组成的有向 pair，忽略含 `/` 的车次号后检查末位数字的奇偶性，并警告奇偶混合或全部车次号均含 `/` 的 pair。
 

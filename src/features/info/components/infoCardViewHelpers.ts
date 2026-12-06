@@ -1,4 +1,5 @@
 import { getStationDisplayName } from '../../../presentation/stationQuery.ts';
+import { getSegmentDurationMinutes } from '../../../shared/formatters.ts';
 
 type DisplayValue = string | number | null | undefined;
 
@@ -227,12 +228,8 @@ export const getTrainDestination = (row: StationRowLike): string => {
  * @returns {string}
  */
 export const formatSegmentDuration = (leave: number, arrive: number): string => {
-  const start = Number(leave);
-  const end = Number(arrive);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return '--';
-
-  let totalMinutes = end - start;
-  if (totalMinutes < 0) totalMinutes += 24 * 60;
+  const totalMinutes = getSegmentDurationMinutes(leave, arrive);
+  if (totalMinutes === null) return '--';
 
   const days = Math.floor(totalMinutes / (24 * 60));
   const hours = Math.floor((totalMinutes % (24 * 60)) / 60);

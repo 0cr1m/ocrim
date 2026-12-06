@@ -18,7 +18,7 @@
 - `PlatformOutline = { id: string; outlines: Coord2D[][] }`：阶段 0～1 传递的独立站台候选。
 - 原始 OSM 区域文件（由 `lib/osm-json.ts` 的 `AreaJsonData` 守卫校验）：单区包含 `{ elements: unknown[]; platformDataVersion?: number }`，合并后的 `data-process-0.json` 根结构为 `{ areas: Array<{ name: string; elements: unknown[] }> }`。
 - 预处理停站形状为 `TrainStop = { stationId: string; station: string; arrive: string | number; leave: string | number; cityName?: string }`；关联使用 `stationId`，展示使用 `station`。
-- 合并后的车次 `TrainRecord` 包含 `id`、`name`、`network` 和 `stops`。阶段 4 给成功寻路的车次写入 `route: ShortestPathResult`。唯一 `id` 用于关联，`name` 为可重复的主名，存在 `numberFull` 时用完整号码展示和搜索。合并前的 CR 下载文件按 GTFS 主号索引，值为 `CrSourceTrain`，停站包含电报码和绝对分钟。TR/THSR 下载文件已按网络生成车次与站点 ID。
+- 合并后的车次 `TrainRecord` 包含 `id`、`name`、`network` 和 `stops`。阶段 4 给成功寻路的车次写入 `route: ShortestPathResult`。唯一 `id` 用于关联，`name` 为可重复的主名，存在 `numberFull` 时用完整号码展示和搜索。合并前，GTFS 按主号索引并保留 `gtfsTripId`，RailGo 按完整斜杠号索引并保留 `railgoCode`，两者输出 `CrSourceTrain`。路路通按展开的车次号索引，输出钟面时刻和站名。TR/THSR 下载文件已按网络生成车次与站点 ID。
 - `TrainScheduleMap = Record<trainId, TrainRecord>`；车次字典 key 必须与 `TrainRecord.id` 相同；发布根对象另有 `metadata`、可选 `stationPinyinByName` 和 `routeSegments`，这些不是车次记录。
 - `ShortestPathResult`（从 `core/index.ts` 导出的公开路径结果）：包含只读 `paths`（`[id, kind]` 元组二维数组）、`dists`（公里数数组）与可选 `score`。
 - `trains-1.json` 和运行时保留上述路径元组。发布时先按 `id * 4 + kind` 编码安全整数，再把完整 `[packedPath, exactDistance]` 组合收入根 `routeSegments` 字典；车次 `route.paths` 为字典索引 `number[]`，不再含 `dists`。`metadata.routePathEncoding = 'id-kind-v1'` 与 `metadata.routeSegmentEncoding = 'path-distance-dictionary-v1'` 同步进入清单。Core 的 codecs 入口提供不展开元组的方向集合读取和独立运行时路径/距离装配。未知标记、无效字典或越界引用直接报错。
@@ -37,8 +37,9 @@
 | `lib/download-cache.ts` | 显式文件路径列表或待写 JSON 数据 | 删除指定下载文件；原子写入下载产物与来源缓存 JSON |
 | `lib/osm-json.ts` | 原始 JSON 文本或区域 JSON 文件路径 | 校验含 `elements` 数组的 `AreaJsonData` |
 | `lib/osm-station-tags.ts` | OSM 标签字典 `OsmStationTagMap` | 站台包含判定、排除的地铁/单轨站区标签判定及 `OSM_PLATFORM_DATA_VERSION` |
-| `lib/cr-sources.ts` | 项目目录、刷新开关、可注入 HTTP 传输、`CrSourceTrain` / `CrSourceStation` | 可校验且可回滚的 GTFS / RailGo 下载快照、SHA-256 元数据与 RailGo 车型/站点补充结果 |
+| `lib/cr-sources.ts` | 项目目录、刷新开关、可注入 HTTP 传输 | 可校验的 GTFS / RailGo 下载快照及 SHA-256 元数据 |
 | `lib/gtfs.ts` | GTFS ZIP 路径与开行日 `YYYY-MM-DD` | 白名单读取与 CRC 校验后的 `GtfsResult`（当日 `CrSourceTrain`、站点、跨午夜修正与跳过记录） |
+| `lib/lltskb.ts` | `an.db` 路径与开行日 `YYYY-MM-DD` | 当日时刻表（车次号去除版本后缀、展开缩写）、交路车型、原始站名条目和按站名索引的车站资料 |
 | `lib/railgo-archive.ts` | RailGo 官方下载 ZIP 与目标数据库路径 | 安全校验并流式提取 `railgo.sqlite`（不信任归档内路径） |
 | `lib/railgo-train-numbers.ts` | RailGo SQLite 数据库路径与时刻表对象 | 按 `railgoCode` 补齐并校验后的完整车次号 `numberFull` |
 | `lib/temporary-railgo-geometry.ts` | RailGo SQLite `trains.route`（GCJ-02）与车次表 | 转为 WGS84 并投影至 EPSG:3857 的临时扩展字段 `__temporaryRailgoGeometry`（`TEMP_RAILGO_GEOMETRY`） |
@@ -55,7 +56,9 @@
 | `lib/netutils.ts` | URL、重试/超时配置及可注入的请求/等待/日志 | `fetchUrl` 返回 `Promise<HttpResponse>`（`status/data`） |
 | `download/download-OSM-osmium.ts` | 明确目录、数据日期、osmium 命令和缓存选项、Geofabrik PBF、`osmium` 命令输出 | `local/projects/<projectname>/osmium/*`、`local/projects/<projectname>/data-process-0.json`（含各地区 `elements` 数组，覆盖 station/building way、multipolygon/stop_area relation、platform 成员及引用节点） |
 | `download/download-TR.ts` | 明确目录、车次日期、刷新/传输选项、TDX API 响应、`TRA/THSR*.tmp.json` 缓存 | `local/projects/<projectname>/train_schedule_TR.json`（`TrainScheduleMap`），并触发合并到带城市名的 `trains-0.json` |
-| `download/download-CR-gtfs.ts` | 明确目录、车次日期、GTFS 发布接口、RailGo 官方补充库接口、刷新选项 | `gtfs/feed.zip`、`railgo/railgo.sqlite`、两份来源元数据、日期时刻表、`station_info.json`、`train_schedule_CR.json`，并触发合并 |
+| `download/download-CR-gtfs.ts` | 明确目录、车次日期、GTFS 发布接口、刷新选项 | `gtfs/feed.zip`、GTFS 来源元数据、日期时刻表、`station_info.json`、`train_schedule_CR.json`，并触发合并 |
+| `download/download-CR-railgo.ts` | 明确目录、车次日期、RailGo 官方离线库、刷新选项 | `railgo/railgo.sqlite`、`railgo/source.json`、日期时刻表、`station_info.json`、`train_schedule_CR.json`，并触发合并 |
+| `download/download-CR-lltskb.ts` | 明确目录、车次日期、路路通 `an.db`、刷新选项 | `lltskb/an.db`、`lltskb/YYYYMMDD.json`、`lltskb/station_name.json`、`station_info.json`、`train_schedule_CR.json`，并触发合并 |
 | `lib/pipeline-options.ts`、`lib/interactive-options.ts` | 命令行参数、项目交互和缓存清单 | 下载、流水线、单阶段及发布专用参数；共用项目盘点、日期校验与确认菜单 |
 | `pipeline/run.ts` | 已解析的流水线选项 | 依次执行下载、阶段 0～5 与发布后路线自检 |
 | `validation/run.ts` | 发布数据 | 只读取和初始化一次 Core，按顺序执行三组自检；各自检文件仍可独立运行 |
@@ -64,11 +67,11 @@
 | `pipeline/data-process-2.ts` | `trains-0.json: TrainScheduleMap`、`data-process-2.json` | `local/projects/<projectname>/data-process-3.json`：先解析同名 station，再正式挂轨；按轮廓线到车站标记点的距离筛选站台并写入 `stations[*].platformOutlines`，移除顶层候选；仅办客车站的选中候选保留站区、站房和站台几何；`ways` 增加 `len:number`，补全车站图节点、显示等级和城市名 |
 | `pipeline/data-process-3.ts` | `local/projects/<projectname>/data-process-3.json` | `local/projects/<projectname>/data-process-4.json`：合并后的线路图结构（`WayMergedRecord[]`，含 `endpos/ways/osmWayIds/neighbour/oneway`，其中 `osmWayIds` 与几何片段一一对应；站区、站房和站台轮廓均为 0.1 米单位扁平差分坐标；另含 `stations`、不含轮廓或站台的 `nonPassengerRailwayPoints`） |
 | `pipeline/data-process-4.ts` | `data-process-4.json`（OSM 图）、一次读取的 `trains-0.json`（合并后的时刻表） | `local/projects/<projectname>/trains-1.json`：成功车次补充 `route: ShortestPathResult`，保留来源时刻；缺失节点、单车寻路失败或超时的车次记录原因并跳过，协议/初始化等阶段级故障仍会停止构建 |
-| `pipeline/data-process-5.ts` | `data-process-4.json`、`trains-1.json`、可选 `station_info.json` 与 `railgo/railgo.sqlite`（完整号码、参考几何）。缺失拼音由 `pinyin-pro` 与繁体字典补齐 | `local/projects/<projectname>/data-process-5.json`、`local/published/data-manifest.json`、`local/published/OSM.<hash>.bin.br`、`local/published/trains.<hash>.json.br`。列车资源包含路径距离字典，可附 `stationPinyinByName` 和匹配车次的 `__temporaryRailgoGeometry`。发布前校验编码往返、铁路与车次引用 |
+| `pipeline/data-process-5.ts` | `data-process-4.json`、`trains-1.json`、可选 `station_info.json`，含 `railgoCode` 车次时可读取 `railgo/railgo.sqlite` 补齐完整号码。参考几何须通过 `--railgo-comparison` 开启。缺失拼音由 `pinyin-pro` 与繁体字典补齐 | `local/projects/<projectname>/data-process-5.json`、`local/published/data-manifest.json`、`local/published/OSM.<hash>.bin.br`、`local/published/trains.<hash>.json.br`。列车资源包含路径距离字典，可附 `stationPinyinByName` 和匹配车次的 `__temporaryRailgoGeometry`。发布前校验编码往返、铁路与车次引用 |
 | `workers/worker-entry.mjs` | `worker_threads` 启动上下文 | 注册 `tsx/esm/api` 钩子并动态导入 `workers/worker.ts` |
 | `workers/worker.ts` | 路由初始化消息和 `RouteWorkerTaskPayload`（车次 ID、停站、每站的候选节点和车型等级） | 按需回复 `ready`，再按车次返回 `WorkerResultPayload`，含错误原因或寻路结果 |
 | `workers/protocol.ts` | 未知主线程/worker 消息 | 共用初始化、ready、任务和结果类型，以及结构守卫 |
-| `validation/self-check1.ts` | `local/published` Brotli 数据创建的顶层 `core` runtime | 控制台告警：换向异常、区间速度异常 |
+| `validation/self-check1.ts` | `local/published` Brotli 数据创建的顶层 `core` runtime | 控制台告警：非停站换向、停站不超过 10 分钟的换向、区间速度超限 |
 | `validation/self-check2.ts` | `local/published` Brotli 数据创建的顶层 `core` runtime | 控制台告警：停站等级与经由等级不一致的车站 |
 | `validation/self-check3.ts` | `local/published` Brotli 数据创建的顶层 `core` runtime | 控制台告警：停站至后续首个车站 pair 的车次号奇偶混合或全部含斜杠 |
 | `scripts/assets/draw_arrows.py` | 箭头的固定尺寸与顶点 | `src/assets/img/arrow1.png` |
@@ -94,6 +97,6 @@
 
 ## 时刻表链路（并行主线）
 
-1. `download/download-CR-gtfs.ts` -> `train_schedule_CR.json`
+1. 所选 CR 下载器（`gtfs`、`railgo` 或 `lltskb`） -> `train_schedule_CR.json`
 2. `download/download-TR.ts` -> `train_schedule_TR.json`
 3. `mergeSchedule()`（`lib/schedule.ts`）-> 以唯一 `trainId` 为键、包含 `id/name/network` 及可选停站城市名的 `trains-0.json`

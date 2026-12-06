@@ -33,6 +33,13 @@ export const showAngle = (ang: AngleInput): string => {
   return `${resolveArrowHtml(angle)} ${angle.toFixed(0)}°`;
 };
 
+/** 区间耗时使用包含日期偏移的分钟数，也兼容只有钟面时刻的跨午夜数据。 */
+export const getSegmentDurationMinutes = (leave: number, arrive: number): number | null => {
+  const difference = Number(arrive) - Number(leave);
+  const duration = difference < 0 ? difference + 24 * 60 : difference;
+  return Number.isFinite(duration) && duration >= 0 ? duration : null;
+};
+
 export const formatDuration = (minutes: number): string => {
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);

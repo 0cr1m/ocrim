@@ -13,6 +13,7 @@ import type {
   StationQueryGroupInfo,
   StationQueryStationInfo,
   StationTableRow,
+  StationTableSortField,
 } from './stationTypes.ts';
 import type { PresentedTransferResult } from './transferTypes.ts';
 
@@ -50,8 +51,13 @@ interface WayTrainItem {
   directionAngle?: number | null;
 }
 
+interface WayTrainDisplay {
+  trains: WayTrainItem[];
+  trainDirectionCounts: WayDirectionTrainCountItem[];
+}
+
 /** 详情面板路段模式。 */
-export interface InfoWayPayload {
+export interface InfoWayPayload extends WayTrainDisplay {
   mode: 'way';
   id: WayId;
   /** 当前合并路段包含的原始 OpenStreetMap way ID。 */
@@ -62,8 +68,7 @@ export interface InfoWayPayload {
   oneway?: number;
   onewayAngle: number | null;
   endpos: Array<[NodeId, number, Array<{ nxt_wayId: WayId; name?: string; angin?: number }>]>;
-  trains: WayTrainItem[];
-  trainDirectionCounts: WayDirectionTrainCountItem[];
+  trainsWithNeighbours?: WayTrainDisplay;
   selectedCoordinate?: Coord2D;
 }
 
@@ -110,7 +115,7 @@ export interface InfoTablePayload {
   separateStationDirections?: boolean;
   stationArrivalDirectionFilters?: StationDirectionFilterOption[];
   stationDepartureDirectionFilters?: StationDirectionFilterOption[];
-  sortBy: 'leave' | 'arrive';
+  sortBy: StationTableSortField;
   sortDir: 'asc' | 'desc';
 }
 

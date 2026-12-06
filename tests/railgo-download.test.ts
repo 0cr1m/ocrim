@@ -1,12 +1,78 @@
-/** RailGo 补充快照的 ZIP 校验及临时参考几何。 */
+/** RailGo 独立时刻表、快照 ZIP 校验及临时参考几何。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { baseTrain, createDatabase, zipDatabase } from './fixtures/cr-download.ts';
+import { runDownloadCRRailgo } from '../preprocess/download/download-CR-railgo.ts';
 import { extractRailgoDatabase } from '../preprocess/lib/railgo-archive.ts';
+import { parseRailgoTrainNumbers, withRailgoTrainNumbers } from '../preprocess/lib/railgo-train-numbers.ts';
 import { readTemporaryRailgoGeometry, withTemporaryRailgoGeometry } from '../preprocess/lib/temporary-railgo-geometry.ts';
+
+test('RailGo complete numbers match their exact codes and preserve legacy train identities', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrim-railgo-numbers-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const database = path.join(root, 'source.sqlite');
+  createDatabase(database, [{ ...baseTrain, numberFull: '[" G4 ","G1","G4"]' }]);
+  const old = {
+    'CR:G1': { id: 'CR:G1', name: 'G1', network: 'CR', railgoCode: baseTrain.code, route: { kept: true } },
+    'CR:other': { name: 'G1', network: 'CR', railgoCode: 'unknown' },
+  };
+  const result = withRailgoTrainNumbers(old, database);
+  assert.deepEqual(Reflect.get(result['CR:G1'], 'numberFull'), ['G4', 'G1']);
+  assert.strictEqual(result['CR:G1'].route, old['CR:G1'].route);
+  assert.strictEqual(result['CR:other'], old['CR:other']);
+  assert.equal(Reflect.get(old['CR:G1'], 'numberFull'), undefined);
+  assert.strictEqual(withRailgoTrainNumbers(old, path.join(root, 'absent.sqlite')), old);
+  for (const value of [null, undefined, '', '{', '[]', '{}', '[1,"G1"]', '[" "]']) {
+    assert.equal(parseRailgoTrainNumbers(value, 'G1'), undefined);
+  }
+  assert.deepEqual(parseRailgoTrainNumbers('["G4","G4"]', 'G1'), ['G4', 'G1']);
+  assert.deepEqual(parseRailgoTrainNumbers('["G1","G4"]', 'G1/G4'), ['G1', 'G4']);
+});
+
+test('RailGo uses its own service days, overnight stops and verified cache through the CLI', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrim-railgo-schedule-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'local/projects/demo');
+  const database = path.join(root, 'source.sqlite');
+  createDatabase(database, [{
+    ...baseTrain, numberFull: '["G1","G2"]',
+    timetable: JSON.stringify([
+      { station: '甲站', stationTelecode: 'AAA', day: 0, arrive: '23:00', depart: '23:00' },
+      { station: '乙站', stationTelecode: 'BBB', day: 1, arrive: '23:58', depart: '00:04', runTime: 58 },
+      { station: '丙站', stationTelecode: 'CCC', day: 1, arrive: '00:30', depart: '00:30' },
+    ]),
+  }, { ...baseTrain, code: 'not-today', number: 'G3', numberFull: '["G3"]', rundays: '["20261016"]' }]);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'train_schedule_TR.json'), '{}');
+  const transport = {
+    getJson: async (url: string) => url.endsWith('/info') ? { latest_db: 64, db: '20261011' }
+      : { code: 200, url: 'https://fixture.invalid/20261011.zip' },
+    download: async (_url: string, destination: string) => fs.writeFileSync(destination, zipDatabase(fs.readFileSync(database))),
+  };
+  await runDownloadCRRailgo({ directory, trainDate: '2026-10-14', transport });
+  const entry = fileURLToPath(new URL('../preprocess/pipeline/run.ts', import.meta.url));
+  const cli = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), entry,
+    '--projectname=demo', '--download-cr=railgo', '--train-date=2026-10-15', '--download-only'],
+  { cwd: root, encoding: 'utf8', timeout: 15000 });
+  assert.equal(cli.status, 0, cli.stderr + cli.stdout);
+  assert.equal(fs.existsSync(path.join(directory, 'gtfs')), false);
+  const output = path.join(directory, 'trains-0.json');
+  const merged = JSON.parse(fs.readFileSync(output, 'utf8'));
+  assert.deepEqual(merged['CR:G1/G2'].numberFull, ['G1', 'G2']);
+  assert.equal(merged['CR:G1/G2'].stops[1].cityName, '乙市');
+  assert.equal(merged['CR:G1/G2'].stops[1].arrive, 1438);
+  assert.equal(merged['CR:G1/G2'].stops[1].leave, 1444);
+  assert.equal(merged['CR:G3'], undefined);
+  assert.equal(merged.metadata.trainScheduleDate, '2026-10-15');
+  await assert.rejects(runDownloadCRRailgo({ directory, trainDate: '2026-10-20', refresh: true, transport }), /没有 2026-10-20/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), merged);
+});
+
 test('TEMP_RAILGO_GEOMETRY projects GCJ-02 paths, ignores unusable geometry and preserves OSM routes', (t) => {
   const geometry = readTemporaryRailgoGeometry('[[116.404,39.915],[116.414,39.925]]');
   assert.ok(geometry);

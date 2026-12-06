@@ -168,7 +168,7 @@ defineExpose({
 }
 
 .global-loading-card {
-  width: min(320px, calc(100vw - 40px));
+  width: min(var(--loading-card-max-width, 320px), calc(100vw - 40px));
   padding: 22px 20px;
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.98);
@@ -179,6 +179,10 @@ defineExpose({
   align-items: center;
   text-align: center;
   animation: fadeInScale 0.16s ease-out;
+}
+
+.global-loading-card:has(> .global-loading-footer) {
+  --loading-card-max-width: 432px;
 }
 
 .global-loading-spinner {

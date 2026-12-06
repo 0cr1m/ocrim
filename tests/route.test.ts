@@ -81,8 +81,8 @@ test('mixed speed edges sum segment costs and weight a reversal by the segment e
   const core = { rail, route };
   assert.equal(findShortestPathOnRoute(core, [[0], [1]], true)?.score, 4.5);
   assert.equal(findShortestPathOnRoute(core, [[0], [1]], false)?.score, 4 / 0.9);
-  assert.equal(findShortestPathOnRoute(core, [[0], [1], [0]], true)?.score, 4.5 + (4.5 + 25) * 1.2);
-  assert.equal(findShortestPathOnRoute(core, [[1], [0], [1]], true)?.score, 4.5 * 1.2 + 4.5 + 25 * 1.5);
+  assert.equal(findShortestPathOnRoute(core, [[0], [1], [0]], true)?.score, 4.5 + (4.5 + 15) * 1.2);
+  assert.equal(findShortestPathOnRoute(core, [[1], [0], [1]], true)?.score, 4.5 * 1.2 + 4.5 + 15 * 1.5);
 
   const legacyWay = { ...way };
   delete legacyWay.segmentLengths;
@@ -159,6 +159,37 @@ test('sharing a weak component remains only a necessary condition for A*', () =>
 });
 
 type SearchEdge = RouteCore['adjacencyList'] extends Map<number, (infer Edge)[]> ? Edge : never;
+
+test('a train can pass the first node of its next stop and stop and reverse at a later node of that station', () => {
+  const edge = (to: number, way: number, direction: 0 | 1 = 0): SearchEdge => ({
+    nxt_node: to, nxt_wayId: way, len: 1, name: '测试线',
+    angin: direction === 0 ? 0 : 180, angout: direction === 0 ? 180 : 0,
+    waylevel: [1, 1], direction, oneway: 0,
+  });
+  const core: PreparedRouteRuntime = {
+    rail: {
+      nodesArray: Array.from({ length: 5 }, (): Coord2D => [0, 0]),
+      stationNodes: new Map([[0, 'CR:甲'], [1, 'CR:乙'], [3, 'CR:乙'], [4, 'CR:丙']]),
+      waysMap: new Map([10, 11, 12, 13].map((id) => [id, { len: 1 }])),
+    },
+    route: { adjacencyList: new Map([
+      [0, [edge(1, 10)]],
+      [1, [edge(2, 11)]],
+      [2, [edge(3, 12), edge(4, 13, 1)]],
+      [3, [edge(2, 12, 1)]],
+    ]) },
+  };
+  const deferred = findShortestPathOnRoute(core, [[0], [1, 3], [4]], true);
+  assert.deepEqual(deferred, {
+    paths: [[[0, 2], [10, 0], [1, 2], [11, 0], [12, 0], [3, 2]], [[3, 3], [12, 1], [13, 1], [4, 2]]],
+    dists: [3, 2], score: 20,
+  });
+  const forced = findShortestPathOnRoute(core, [[0], [1], [4]], true);
+  assert.deepEqual(forced, {
+    paths: [[[0, 2], [10, 0], [1, 2]], [[1, 2], [11, 0], [12, 0], [3, 3], [12, 1], [13, 1], [4, 2]]],
+    dists: [1, 4], score: 55,
+  });
+});
 
 /** 两条来向到达同一非车站节点，便宜来向无法继续，必须保留大编号来向。 */
 function numericStateFixture(): PreparedRouteRuntime {
@@ -266,7 +297,7 @@ test('route workspaces grow by visited states and retain stop stages across a re
   assert.deepEqual(first.dists, [count]);
   assert.equal(first.paths[0]!.length, count + 2);
   const returned = findShortestPathOnRoute(prepared, [[0], [count], [0]], true)!;
-  assert.equal(returned.score, count * 2 + 25);
+  assert.equal(returned.score, count * 2 + 15);
   assert.deepEqual(returned.dists, [count, count]);
   assert.deepEqual(returned.paths[1]![0], [count, 3]);
   assert.deepEqual(findShortestPathOnRoute(prepared, [[0], [count]], true), first);

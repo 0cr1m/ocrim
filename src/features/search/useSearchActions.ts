@@ -44,6 +44,7 @@ import type {
   StationDirectionFilterKey,
   StationFilterGroup,
   StationTableRow,
+  StationTableSortField,
 } from '../../presentation/stationTypes.ts';
 
 type ReadServiceSlot<T> = { get: () => T | null };
@@ -60,7 +61,7 @@ interface InfoRuntimeView {
   separateStationDirections?: boolean;
   stationArrivalDirectionFilters?: Array<{ key: StationDirectionFilterKey; active: boolean }>;
   stationDepartureDirectionFilters?: Array<{ key: StationDirectionFilterKey; active: boolean }>;
-  sortBy?: 'leave' | 'arrive';
+  sortBy?: StationTableSortField;
   sortDir?: 'asc' | 'desc';
   route?: RouteDisplayModes;
   schedule?: TrainScheduleDisplayStop[];
@@ -212,7 +213,7 @@ export function useSearchActions(params: SearchActionsParams) {
     mapRuntime.refresh();
   };
 
-  const toggleSort = (field: 'leave' | 'arrive'): void => {
+  const toggleSort = (field: StationTableSortField): void => {
     const nextSort = buildNextSortState(info.value.sortBy, info.value.sortDir, field);
     info.value.sortBy = nextSort.sortBy;
     info.value.sortDir = nextSort.sortDir;

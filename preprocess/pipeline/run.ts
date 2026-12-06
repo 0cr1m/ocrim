@@ -55,7 +55,7 @@ function runStage(args: string[]): Promise<number> {
 async function runPipeline(): Promise<void> {
   const commandArgs = process.argv.slice(2);
   if (commandArgs.includes('--help')) {
-    console.log(`${PIPELINE_USAGE}\n  --keep-intermediate  Keep intermediate files from all processing stages.`);
+    console.log(`${PIPELINE_USAGE}\n  --keep-intermediate  Keep intermediate files from all processing stages.\n  --railgo-comparison  Include RailGo reference geometry for route comparison (default: off).`);
     return;
   }
   const interactive = commandArgs.length === 0
@@ -67,7 +67,7 @@ async function runPipeline(): Promise<void> {
     const { projectname, quality, keepIntermediate } = options;
     const downloads = [
       ...(options.downloadOsm ? ['../download/download-OSM-osmium.ts'] : []),
-      ...(options.downloadCr ? ['../download/download-CR-gtfs.ts'] : []),
+      ...(options.downloadCr ? [`../download/download-CR-${options.downloadCr}.ts`] : []),
       ...(options.downloadTr ? ['../download/download-TR.ts'] : []),
     ];
     const stages = [
@@ -99,7 +99,10 @@ async function runPipeline(): Promise<void> {
           if (options.osmiumSkipDownload) args.push('--skip-download');
           if (options.osmiumForce) args.push('--force');
         }
-        if (stage === 'data-process-5.ts') args.push(`--brotli-quality=${quality}`);
+        if (stage === 'data-process-5.ts') {
+          args.push(`--brotli-quality=${quality}`);
+          if (options.railgoComparison) args.push('--railgo-comparison');
+        }
         const status = await runStage(args);
         if (status !== 0) {
           process.exitCode = status;

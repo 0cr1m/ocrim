@@ -2,9 +2,11 @@
 
 OCRIM 是一个交互式铁路地图 Web 应用，面向中国大陆（CR）、台湾铁路（TR）与台湾高铁（THSR）的铁路基础设施、列车时刻、路径规划与换乘分析。
 
+[打开在线地图](https://0cr1m.github.io/)
+
 - **前端应用 (`src/`)**：基于 Vue 3 与 OpenLayers，支持离线缓存（Service Worker）与移动端自适应布局。
-- **纯领域核心 (`core/`)**：无框架、无 DOM/Node 依赖的 TypeScript 核心库，可独立构建为 `@ocrim/core`。
-- **数据流水线 (`preprocess/`)**：从 OpenStreetMap、China Railway GTFS、RailGo 与 TDX 构建并压缩版本化离线数据。
+- **铁路计算库 (`core/`)** 可作为 `@ocrim/core` 直接在 Node.js 中运行，提供车次查询、列车位置推算、铁路寻路和换乘计算。
+- **数据流水线 (`preprocess/`)**：从 OpenStreetMap、China Railway GTFS、RailGo、路路通与 TDX 构建并压缩版本化离线数据。
 
 ## 核心功能
 
@@ -19,73 +21,59 @@ OCRIM 是一个交互式铁路地图 Web 应用，面向中国大陆（CR）、�
 
 ## 快速开始
 
-环境要求：**Node `>=22.13 <23`**（固定版本见 [.nvmrc](.nvmrc)）与 **npm `>=10.9 <11`**（见 [package.json](package.json)）。
+本地运行需要 **Node `>=22.13 <23`**（固定版本见 [.nvmrc](.nvmrc)）和 **npm `>=10.9 <11`**。
+
+首次运行可用 `npm run sw:fixture` 生成两座车站、一条线路和一趟列车的样例。如果 `local/published/` 中已有数据，跳过这一步。
 
 ```sh
+git clone https://github.com/0cr1m/ocrim.git
+cd ocrim
 npm ci
 npm run sw:fixture
 npm run serve
 ```
 
-1. 启动后访问 <http://localhost:8080>（开发模式不注册 Service Worker）。
-2. 待车次加载完成后，点击顶部搜索框输入 `G1`：车次详情应显示 **08:00 从甲站发车、08:10 到达乙站**，全程 10 公里。
-3. 合成样例包含 2 座车站、1 条线路和 1 趟车次，可用于体验车次查询、物理路径计算与直达查询；演示多车次换乘需要包含可衔接车次的数据集。
-4. `npm run sw:fixture` 拒绝覆盖已有的 `local/published/` 数据；已有发布数据时直接运行 `npm run serve` 即可。
+打开 <http://localhost:8080>。使用样例数据时，搜索 `G1` 可以查看从甲站 08:00 发车、到乙站 08:10 的车次。
 
-### 可选：配置 CARTO 在线底图 Key
+## 下载和更新数据
 
-- **默认行为**：未配置 key 时，应用仍会尝试请求 CARTO 无标注底图，显示效果取决于网络和供应商的访问限制。公开部署可按供应商条款配置自己的底图 key。 [数据来源与许可](docs/data-sources.md)
-- **本地开发**：创建 `local/env/.env.local` 并写入 `VUE_APP_CARTO_BASEMAP_API_KEY=<your-key>`。
-- **生产构建**：构建阶段不读取 `.env*` 文件，需向构建进程显式传入环境变量 `VUE_APP_CARTO_BASEMAP_API_KEY`。
-- 配置的 Key 会编译进浏览器产物并随瓦片请求发送，请勿用于保存私密服务端凭据；详见[隐私说明](docs/privacy.md)与[工作区布局](docs/development/workspace-layout.md)。
+真实铁路和时刻表数据需自行获取。下载和处理 OSM 数据需要安装 `osmium-tool`。 [OSM 下载环境](docs/data-pipeline/osmium-download.md) · [数据来源与许可](docs/data-sources.md)
 
-## 构建与离线部署
+运行 `npm run preprocess` 打开菜单，可以分步下载 OSM、CR 、TR、THSR数据，再运行预处理。
+也可以用下面的命令一次完成下载和处理。
 
-### 公开合成数据演示
-
-在新目录克隆公开源码并使用独立的构建目录。将示例中的 `OWNER/REPO` 换成实际源码仓库。发布指定版本时，在安装依赖前切换到对应提交或标签。这组命令生成合成数据，并为本次构建清空底图 key。
-
-```sh
-git clone https://github.com/OWNER/REPO.git ocrim-demo
-cd ocrim-demo
-npm ci
-npm run sw:fixture
-APP_BASE_PATH=/ VUE_APP_CARTO_BASEMAP_API_KEY= SW_REQUIRE_OFFLINE_DATA=1 npm run build:nomap
-```
-
-站点部署在子路径时，将 `APP_BASE_PATH` 换成实际路径，例如 `/ocrim-pages/`，首尾都保留 `/`。Windows PowerShell 可用 `$env:` 设置这些变量。 [PowerShell 写法](docs/development/build-and-offline-toolchain.md#配置边界)
-
-### 使用真实数据部署
-
-在独立工作区准备 `local/published/` 中的有效发布数据。对外分发前，确认对应数据版本的使用范围、再分发授权和署名要求。构建校验验证文件完整性，不区分合成数据与真实数据。 [数据来源与许可](docs/data-sources.md)
-
-```sh
-APP_BASE_PATH=/ SW_REQUIRE_OFFLINE_DATA=1 npm run build:nomap
-```
-
-### 静态托管
-
-- 通过 **HTTPS** 托管 `build/web/`；其中的 `data/` 目录仅包含 `data-manifest.json` 及其引用的两份内容寻址资源（`OSM.<hash>.bin.br` 与 `trains.<hash>.json.br`）。
-- 静态服务需原样提供 `.br` 文件，应用在浏览器端通过 WASM 解压。响应应省略 `Content-Encoding: br`。 [正式部署的传输设置](docs/development/build-and-offline-toolchain.md#原始-brotli-传输与开发中间件)
-- 首次在线打开并完成 Service Worker 预缓存后，应用壳、铁路图层、车次查询与换乘均可离线冷启动使用（第三方 CARTO 底图瓦片不进入预缓存；新版预缓存失败时自动保留上一版完整缓存）。
-
-## 处理真实数据
-
-真实数据不随源码分发。获取或公开真实数据前，请先阅读[数据来源与许可](docs/data-sources.md)并安装 OSM 过滤所需的 `osmium-tool`（见 [OSM 下载环境](docs/data-pipeline/osmium-download.md)）。
-
-- **交互式菜单**：运行 `npm run preprocess`，按引导新建或打开项目，依次下载 CR（GTFS + RailGo）、TR（TDX）、OSM（Geofabrik + osmium）并执行处理。
-- **命令行一键运行**：
-
-```sh
+```s
 npm run preprocess -- --projectname=my-map --download-osm=osmium --download-cr=gtfs --download-tr
 ```
 
-- 车次日期默认使用本机当天，可用 `--train-date=YYYY-MM-DD` 指定开行日；发布结果写入共享目录 `local/published/`，可使用 `npm run preprocess:validate` 执行三项完整自检。
-- 完整参数、六阶段算法与缓存机制见[数据处理阶段](docs/data-pipeline/data-process-stages.md)及 [CR 数据获取](docs/data-pipeline/cr-download.md#获取与缓存)。
+`--download-cr` 可选 `gtfs`、`railgo` 或 `lltskb`。车次默认使用本机当天，可加 `--train-date=YYYY-MM-DD` 选择开行日。预处理结果写到 `local/published/`，供本地网页和构建命令读取。 [预处理参数与数据自检](docs/data-pipeline/data-process-stages.md)
+
+## 构建并部署网页
+
+准备好 `local/published/` 里的样例或实际数据后，在项目根目录构建网页。
+
+```sh
+npm run build
+```
+
+网页和它使用的数据都在 `build/web/`。要把网页放到网上，将该目录的内容发布到 GitHub Pages 等支持 HTTPS 的网站托管服务。首次在线打开并完成缓存后，铁路图层、车次查询和换乘可离线使用。
+
+部署到网站子路径时需设置 `APP_BASE_PATH`，服务器也需要原样提供 `.br` 数据文件。发布真实数据前请核对再分发许可。 [构建与部署配置](docs/development/build-and-offline-toolchain.md) · [数据来源与许可](docs/data-sources.md)
+
+### 可选的 CARTO 底图
+
+本地开发可在 `local/env/.env.local` 设置 `VUE_APP_CARTO_BASEMAP_API_KEY`。构建网页时，在运行构建命令前把同名变量设到环境中。这个 Key 会随网页发给浏览器，应使用适合公开站点的底图 Key。 [底图配置](docs/development/build-and-offline-toolchain.md#配置边界) · [隐私说明](docs/privacy.md)
 
 ## 独立核心库（`@ocrim/core`）
 
-运行 `npm run build:core` 会在 `build/core/` 生成可整体复制或本地安装的独立 ESM 核心包（含 TypeScript 类型声明，无运行时外部依赖），开放主入口及 `/routing`、`/rules`、`/codecs`、`/analysis` 五个受控入口。详细用法与契约见 [core/README.md](core/README.md)。
+在 Node.js 脚本或服务端代码里可以直接导入 `@ocrim/core`。传入铁路图和时刻表，就能调用这些查询和计算。
+
+- **查车次和列车位置**。按车次号、按经过的车站顺序或按路段查车次，并根据时刻表计算列车在指定时刻的位置。
+- **算铁路路径和换乘**。计算经过指定站点的最短铁路路径、按时刻表可行的换乘方案，以及全天各出发时刻对应的最早到达时间。
+- **做铁路和车次分析**。分析线路分支、进出站方向和直达范围，统计车次数、运行里程、耗时和速度。
+- **识别和转换数据**。识别站点和车次、划分车次类型，并对铁路图和列车路径数据进行编解码。
+
+运行 `npm run build:core` 会在 `build/core/` 生成可整体复制或本地安装的 ESM 包，附 TypeScript 类型声明，无运行时外部依赖。 [安装方法、调用示例与接口说明](core/README.md)
 
 ## 验证命令
 

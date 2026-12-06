@@ -96,16 +96,60 @@ test('route diagnostics preserve inputs and exclude endpoint reversal markers', 
   const core = diagnosticFixture();
   const before = structuredClone({ rail: core.rail, trains: core.trains });
   const diagnostics = collectRouteDiagnostics(core);
-  assert.deepEqual(diagnostics.revWarningList, ['乙', '丙'].sort((a, b) => a.localeCompare(b)).map((name) => ['CR:G1', name]));
+  assert.deepEqual(diagnostics.nonStopReversalWarningList, ['乙', '丙'].sort((a, b) => a.localeCompare(b)).map((name) => ['CR:G1', name]));
+  assert.deepEqual(diagnostics.shortDwellReversalWarningList, []);
   assert.deepEqual(diagnostics.speedWarningList, [['CR:G1', 600, '甲 -> 乙']]);
   assert.deepEqual({ rail: core.rail, trains: core.trains }, before);
   assert.deepEqual(collectRouteDiagnostics(core), diagnostics);
 });
 
+test('route diagnostics report short scheduled reversals by stop occurrence, including ten minutes across midnight', () => {
+  const core = diagnosticFixture();
+  const train = core.trains!.trainsMap.get('CR:G1')!;
+  train.stops = [
+    { station: '甲', stationId: 'CR:甲', arrive: 0, leave: 0 },
+    { station: '乙', stationId: 'CR:乙', arrive: 1437, leave: 1447 },
+    { station: '丙', stationId: 'CR:丙', arrive: 1470, leave: 1470 },
+    { station: '乙', stationId: 'CR:乙', arrive: 1490, leave: 1500.5 },
+    { station: '丙', stationId: 'CR:丙', arrive: 1520, leave: 1525 },
+    { station: '甲', stationId: 'CR:甲', arrive: 1540, leave: 1540 },
+  ];
+  train.route = {
+    paths: [
+      [[0, 3], [10, 0], [2, 3], [11, 0], [1, 2]],
+      [[1, 3], [10, 0], [2, 2]],
+      [[2, 3], [10, 0], [1, 2]],
+      [[1, 3], [10, 0], [2, 2]],
+      [[2, 2], [10, 0], [0, 3]],
+    ],
+    dists: [10, 10, 10, 10, 10],
+  };
+  const diagnostics = collectRouteDiagnostics(core);
+  const expected = [
+    ['CR:G1', '乙', '10 min'],
+    ['CR:G1', '丙', '0 min'],
+  ].sort((a, b) => a[1]!.localeCompare(b[1]!));
+  assert.deepEqual(diagnostics.nonStopReversalWarningList, [['CR:G1', '丙']]);
+  assert.deepEqual(diagnostics.shortDwellReversalWarningList, expected);
+  const output = formatRouteDiagnostics(diagnostics);
+  assert.match(output, /非停站换向告警 1 项；短停站换向告警 2 项/);
+  assert.match(output, /nonStopReversalWarningList:.*丙/);
+  assert.match(output, /shortDwellReversalWarningList:[\s\S]*10 min/);
+
+  // 同样恰好 10 分钟，两个带秒时刻以浮点分钟相减会略大于 10。
+  train.stops[1]!.arrive = 362 / 60;
+  train.stops[1]!.leave = 962 / 60;
+  assert.deepEqual(collectRouteDiagnostics(core).shortDwellReversalWarningList, expected);
+
+  train.stops[1]!.leave = 961 / 60;
+  const shortDwell = collectRouteDiagnostics(core).shortDwellReversalWarningList;
+  assert.equal(shortDwell.find(([, station]) => station === '乙')?.[2], '9.98 min');
+});
+
 test('route diagnostics show every warning beyond the default console array limit', () => {
   const diagnostics = collectRouteDiagnostics(diagnosticFixture(125));
   const output = formatRouteDiagnostics(diagnostics);
-  assert.match(output, /换向告警 250 项；速度告警 125 项，涉及 125 个车次/);
+  assert.match(output, /非停站换向告警 250 项；短停站换向告警 0 项；速度告警 125 项，涉及 125 个车次/);
   assert.equal([...output.split('speedWarningList:')[1]!.matchAll(/CR:G\d+/g)].length, 125);
   assert.ok(output.includes('CR:G125'));
   assert.equal(output.includes('more items'), false);
@@ -119,10 +163,16 @@ test('route diagnostics retain warning-only semantics, exact speed boundaries, a
   assert.deepEqual(collectRouteDiagnostics(core).speedWarningList, []);
   train.stops[1]!.arrive = 0;
   assert.equal(collectRouteDiagnostics(core).speedWarningList[0]?.[1], Infinity);
-  const diagnostics: RouteDiagnostics = { revWarningList: [], speedWarningList: [['CR:G1', Infinity, '甲 -> 乙']] };
+  const diagnostics: RouteDiagnostics = {
+    nonStopReversalWarningList: [],
+    shortDwellReversalWarningList: [],
+    speedWarningList: [['CR:G1', Infinity, '甲 -> 乙']],
+  };
   assert.match(formatRouteDiagnostics(diagnostics), /Infinity/);
   delete train.route;
-  assert.deepEqual(collectRouteDiagnostics(core), { revWarningList: [], speedWarningList: [] });
+  assert.deepEqual(collectRouteDiagnostics(core), {
+    nonStopReversalWarningList: [], shortDwellReversalWarningList: [], speedWarningList: [],
+  });
   core.trains = null;
   assert.throws(() => collectRouteDiagnostics(core), /requires trains runtime/);
 });

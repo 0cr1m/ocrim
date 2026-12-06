@@ -33,7 +33,7 @@
 | `src/map/ports.ts` | core 和 presentation 类型 | 功能使用的地图能力及普通数据契约 | 无 |
 | `src/presentation/railway.ts` | 线路和站点投影结果 | 方向角与线路时间轴 | 无（纯函数） |
 | `src/features/info/infoPayload.ts` | 详情载荷 | 可见性、空载荷与路径恢复请求 | 无（纯函数） |
-| `src/features/search/railwayViewModels.ts` | 线路路段、站点和列车查询结果 | 调用 Core analysis 拓扑后生成视觉排序、投影、标注点与线路/路段详情模型 | 按铁路数据身份弱缓存并冻结端点连接索引，不构建寻路图 |
+| `src/features/search/railwayViewModels.ts` | 线路路段、站点和列车查询结果 | 调用 Core analysis 拓扑后生成线路详情，以及路段原轨道和并行轨道合并后的车次列表与方向统计 | 按铁路数据身份弱缓存并冻结端点连接索引，不构建寻路图 |
 | `src/features/search/useSearchSession.ts` | 搜索页签与表单草稿 | 独立表单 ref、捕获/恢复/比较快照 | 修改本会话状态，按需聚焦输入 |
 | `src/main.ts` | `App.vue` | Vue 应用实例挂载到 `#app` | DOM 挂载 |
 | `src/App.vue` | 用户输入、地图点击事件、显式 `service slot` | `info` 面板状态、子组件显式 props 与地图查询动作分发 | 绑定/解绑生命周期事件，驱动初始化流水线 |
@@ -69,21 +69,21 @@
 | `src/features/layer-controls/components/MapLegendPanel.vue` | `visible`、`title` 与 `entries` | 地图图例渲染结果 | 无 |
 | `src/features/search/components/SearchOverlayPanel.vue` | 搜索/换乘显式表单 props 与动作回调 | 搜索入口与展开查询面板渲染结果 | 无（展示层，动作通过回调上抛） |
 | `src/features/info/components/InfoCardsPanel.vue` | `info` 数据、导航状态与显式交互回调（高亮、排序、层级切换） | 信息卡片渲染结果（rail/way/route/train/table/transfer） | 无（展示层，动作通过回调上抛） |
-| `src/shared/formatters.ts` | 时间/时长/角度数值 | 格式化字符串 | 无（纯函数） |
-| `src/features/search/search.viewmodels.ts` | 站点查询表、车次记录、筛选条件 | 搜索域展示模型（table/train） | 无（纯函数） |
+| `src/shared/formatters.ts` | 时间/时长/角度数值 | 格式化字符串、支持跨天的区间耗时分钟数 | 无（纯函数） |
+| `src/features/search/search.viewmodels.ts` | 站点查询表、车次记录、筛选条件与排序选项（到达、出发、区间耗时） | 搜索域展示模型（table/train） | 无（纯函数） |
 | `src/features/search/stationSearchInput.ts` | 车次/站点输入与有序队列 | 查询意图、确认队列与末尾草稿 | 无（纯函数） |
 | `src/features/search/searchSuggestions.ts` | core 数据集与当前输入 token | 车次、车站和城市候选 | 按 core 和集合身份缓存索引；普通输入变化只匹配与排序 |
-| `src/map/layers/simplifiedLineLayer.ts` | 铁路图、图层状态与配色方案 | 简化线路与 Canvas 矢量图层 | 写入简化线路与 feature 索引 |
+| `src/map/layers/simplifiedLineLayer.ts` | 铁路图、图层状态与配色方案；路段命中查询接收简化要素引用与点击坐标 | 简化线路、带原始路段引用的 Canvas 矢量图层及最近路段 ID | 写入简化线路与 feature 索引 |
 | `src/map/layers/stationPointLayers.ts` | 站点、站房、站台和非客运点 | 点位与轮廓图层 | 创建 OpenLayers feature 并写入点位索引 |
 | `src/platform/geolocationContracts.ts` | 平台定位协议与错误码声明 | 定位 adapter 类型及稳定错误类 | 无；不依赖地图实现 |
-| `src/presentation/route.ts` | 路径结果、站点映射、线路几何 | 路径域展示模型（route/timeline/path） | 无（纯函数） |
+| `src/presentation/route.ts` | 路径结果、站点映射、线路几何 | 路径域展示模型（route/timeline/path），时间轴在区间停站边界匹配时刻表 | 无（纯函数） |
 | `src/features/transfer/transfer.viewmodels.ts` | 换乘结果、车次详情访问函数 | 换乘展示模型（timeline/payload/hover） | 无（纯函数） |
 | `src/map/viewModels.ts` | 视口尺寸、要素类别与 ID | 地图视口与普通点击动作 | 无（纯函数） |
 | `src/platform/cancellation.ts` | Promise 或值、可选 AbortSignal | 可取消的等待与阶段检查 | 临时注册取消监听，完成或取消后解绑；保留原始原因 |
 | `src/presentation/selectionTypes.ts` | 普通路径与选择数据类型 | 共享展示请求与能力契约 | 无 |
 | `src/presentation/routeTypes.ts` | core 坐标、路径和车次领域类型 | 多功能共享的纯路径展示类型 | 无 |
 | `src/features/search/types.ts` | 搜索动作状态 | 搜索执行结果 | 无 |
-| `src/presentation/stationTypes.ts` | core 列车类型 | 车站分组、筛选、方向与表格展示契约 | 无 |
+| `src/presentation/stationTypes.ts` | core 列车类型 | 车站分组、筛选、方向与表格展示和排序契约 | 无 |
 | `src/presentation/stationQuery.ts` | 站点分组与站点索引 | 规范化站点 ID、同城分组与输入诊断 | 无 |
 | `src/platform/playbackEnvironment.ts` | 浏览器时钟、页面显隐与 interval | 可按运行时替换的播放时钟、显隐和调度能力 | 调用时读取平台、调度周期回调或监听显隐；取消函数释放监听和 timer |
 | `src/presentation/transferTypes.ts` | TypeScript 类型声明 | 换乘时间轴展示类型 | 无 |
@@ -105,7 +105,7 @@
 | `src/map/controllers/trainLayerController.ts` | 地图实例、core 时刻表、列车样式能力与播放环境 | 列车实时/倍速运行位置图层与时间控制面板状态 | 操作 OpenLayers 列车图层与时间控件 DOM |
 | `src/map/runtime/colorSchemeRuntime.ts` | 样式工厂、图层状态与目标配色方案名 | 颜色方案预热、切换及已初始化图例条目 | 重建样式图层并在切换失败时回滚先前配色与图例 |
 | `src/map/runtime/dataPipelineRuntime.ts` | 数据源工厂、运行时 service slot、状态/绘制回调与 AbortSignal | 地图优先启动流水线与后台车次局部重试控制器 | 驱动 OSM/车次加载、协作式 `replaceTrainsAsync` 规范化、释放原始缓存并启动列车 ticker |
-| `src/map/runtime/eventLifecycle.ts` | 地图实例、图层状态与顶层动作回调 | 点击事件到 `MapFeatureAction` 与独立坐标的转换及事件解绑函数 | 注册/注销地图点击与视口移动事件监听 |
+| `src/map/runtime/eventLifecycle.ts` | 地图实例、铁路路段索引与顶层动作回调 | 点击事件到 `MapFeatureAction` 与独立坐标的转换及事件解绑函数；简化线路点击解析为最近的组成路段 | 注册/注销地图点击与视口移动事件监听 |
 | `src/map/runtime/trainLayerTicker.ts` | 列车控制器与共享 `PlaybackEnvironment` | 受页面与图层双重可见性控制的周期播放调度器 | 按显隐状态启停定时器并在返回前台时按经过时间与倍率补算时刻 |
 | `src/platform/browser/geolocation.ts` | 浏览器 `navigator.geolocation` 能力 | 实现 `GeolocationAdapter` 协议的定位适配器 | 请求浏览器定位权限并注册/清除位置监听 |
 | `src/platform/cooperativeScheduler.ts` | 可选 `AbortSignal` 与交互态判定函数 | 空闲 8ms / 交互 6ms 预算的异步 `yieldControl` 调度函数 | 通过 `requestAnimationFrame` 与 `MessageChannel` 让出主线程并监听页面显隐/取消 |

@@ -61,7 +61,7 @@ $env:SW_REQUIRE_OFFLINE_DATA = '1'
 npm run build:nomap
 ```
 
-运行 README 的公开演示构建时，使用站点的实际路径，并先执行 `Remove-Item Env:VUE_APP_CARTO_BASEMAP_API_KEY -ErrorAction SilentlyContinue`，避免继承本机已配置的 key。
+构建无需底图 Key 的公开演示时，使用站点的实际路径，并先执行 `Remove-Item Env:VUE_APP_CARTO_BASEMAP_API_KEY -ErrorAction SilentlyContinue`，清除当前 PowerShell 会话中的 Key。
 
 ### 原始 Brotli 传输与开发中间件
 

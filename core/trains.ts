@@ -1,4 +1,5 @@
 import { getTrainDisplayName } from './rules/trainIdentity.ts';
+import type { WayPointQueryResult, WayTrainQueryResultItem } from './contracts.ts';
 import type {
   Coord2D, MWay, RoutePathItem, StationPinyinByNameMap, StationsByIdMap, TrainPosition, TrainRecord,
   WayId,
@@ -84,13 +85,8 @@ interface StationQueryResultItem {
   arrive: number;
 }
 
-interface WayTrainQueryResultItem {
-  trainId: string;
-  name: string;
-  type: string;
-  from: string;
-  to: string;
-  directions: Array<0 | 1>;
+interface WayTrainPasses {
+  directions: Set<0 | 1>;
   passTime: number | null;
   passDirection: 0 | 1 | null;
 }
@@ -594,19 +590,24 @@ function projectCoordinateToWay(
   return bestProjection;
 }
 
-/**
- * 功能：按路段与点击坐标查询经过列车，并推算其经过该点的时刻。
- * 副作用：首次访问时可能写入 `core.caches` 中的几何缓存。
- * @param {CoreRuntime} core
- * @param {number} wayId
- * @param {Coord2D | null | undefined} coordinate
- * @returns {{ pointProjection: WayPointProjection | null, trains: WayTrainQueryResultItem[] }}
- */
+/** 以折线端点的朝向匹配并行轨道，反向存储的轨道需要翻转换算后的车次方向。 */
+function isNeighbourReversed(reference: readonly Coord2D[], neighbour: readonly Coord2D[]): boolean {
+  const start = reference[0];
+  const end = reference.at(-1);
+  const otherStart = neighbour[0];
+  const otherEnd = neighbour.at(-1);
+  if (!start || !end || !otherStart || !otherEnd) return false;
+  return (end[0] - start[0]) * (otherEnd[0] - otherStart[0])
+    + (end[1] - start[1]) * (otherEnd[1] - otherStart[1]) < 0;
+}
+
+/** 查询所选路段的车次，可在同一轮遍历中统计并行轨道；按点击点在各轨道上的投影推算时刻。 */
 export function queryTrainsByWayPoint(
   core: TrainCoreRuntime,
   wayId: WayId,
-  coordinate: Coord2D | null | undefined
-): { pointProjection: WayPointProjection | null; trains: WayTrainQueryResultItem[] } {
+  coordinate: Coord2D | null | undefined,
+  includeNeighbours = false,
+): WayPointQueryResult {
   const targetWay = core.rail?.waysMap?.get(wayId);
   if (!targetWay) {
     return {
@@ -618,7 +619,20 @@ export function queryTrainsByWayPoint(
   const pointProjection = Array.isArray(coordinate) && coordinate.length >= 2
     ? projectCoordinateToWay(core, targetWay, coordinate)
     : null;
+  const neighbours = new Map<MWay, { projection: WayPointProjection | null; reversed: boolean }>();
+  if (includeNeighbours && targetWay.neighbour?.length) {
+    const referenceNodes = getWayGeometryCache(core, targetWay).flatNodes;
+    for (const id of targetWay.neighbour) {
+      const neighbour = core.rail.waysMap.get(id);
+      if (!neighbour || neighbour === targetWay || neighbours.has(neighbour)) continue;
+      neighbours.set(neighbour, {
+        projection: pointProjection ? projectCoordinateToWay(core, neighbour, [pointProjection.x, pointProjection.y]) : null,
+        reversed: isNeighbourReversed(referenceNodes, getWayGeometryCache(core, neighbour).flatNodes),
+      });
+    }
+  }
   const trains: WayTrainQueryResultItem[] = [];
+  const trainsWithNeighbours: WayTrainQueryResultItem[] | undefined = neighbours.size ? [] : undefined;
 
   for (const [trainId, train] of core.trains?.trainsMap || []) {
     const stops = train.stops || [];
@@ -626,58 +640,72 @@ export function queryTrainsByWayPoint(
 
     const paths = train.route?.paths || [];
     const routeCache = train.route ? getTrainRouteCache(core, train) : null;
-    const directions: Set<0 | 1> = new Set();
-    let bestPassTime: number | null = null;
-    let bestPassDirection: 0 | 1 | null = null;
+    if (!routeCache) continue;
+    let selectedPasses: WayTrainPasses | undefined;
+    let neighbourPasses: WayTrainPasses | undefined;
 
-    if (routeCache && paths.length > 0) {
-      paths.forEach((path, runIndex) => {
-        const runSegment = getTrainRunSegment(core, routeCache, runIndex, path);
-        const travelStart = Number(stops[runIndex]?.leave);
-        const travelEnd = Number(stops[runIndex + 1]?.arrive);
+    for (const [runIndex, path] of paths.entries()) {
+      const runSegment = getTrainRunSegment(core, routeCache, runIndex, path);
+      const travelStart = Number(stops[runIndex]?.leave);
+      const travelEnd = Number(stops[runIndex + 1]?.arrive);
 
-        runSegment.segments.forEach((segment) => {
-          if (segment.way !== targetWay) return;
-          directions.add(segment.rev);
+      for (const segment of runSegment.segments) {
+        const isSelected = segment.way === targetWay;
+        const neighbour = isSelected || neighbours.size === 0 ? undefined : neighbours.get(segment.way);
+        if (!isSelected && !neighbour) continue;
 
-          if (!pointProjection || runSegment.totalLength <= 0) return;
-          if (!Number.isFinite(travelStart) || !Number.isFinite(travelEnd) || travelStart >= travelEnd) return;
+        const passes = isSelected
+          ? (selectedPasses ??= { directions: new Set(), passTime: null, passDirection: null })
+          : (neighbourPasses ??= { directions: new Set(), passTime: null, passDirection: null });
+        const direction = neighbour?.reversed ? reverseRunDirection(segment.rev) : segment.rev;
+        passes.directions.add(direction);
 
-          const segmentLength = segment.endLength - segment.startLength;
-          const alphaAlongDirection = segment.rev ? 1 - pointProjection.alpha : pointProjection.alpha;
-          const targetLength = segment.startLength + segmentLength * Math.min(Math.max(alphaAlongDirection, 0), 1);
-          const ratio = Math.min(Math.max(targetLength / runSegment.totalLength, 0), 1);
-          const passTime = Math.round(travelStart + (travelEnd - travelStart) * ratio);
+        const projection = isSelected ? pointProjection : neighbour?.projection;
+        if (!projection || runSegment.totalLength <= 0) continue;
+        if (!Number.isFinite(travelStart) || !Number.isFinite(travelEnd) || travelStart >= travelEnd) continue;
 
-          if (bestPassTime !== null && bestPassTime <= passTime) return;
-          bestPassTime = passTime;
-          bestPassDirection = segment.rev;
-        });
-      });
-    } else {
-      paths.forEach((path) => {
-        path.forEach(([pathWayId, direction]) => {
-          if (pathWayId !== wayId || (direction !== 0 && direction !== 1)) return;
-          directions.add(direction);
-        });
-      });
+        const segmentLength = segment.endLength - segment.startLength;
+        const alphaAlongDirection = segment.rev ? 1 - projection.alpha : projection.alpha;
+        const targetLength = segment.startLength + segmentLength * Math.min(Math.max(alphaAlongDirection, 0), 1);
+        const ratio = Math.min(Math.max(targetLength / runSegment.totalLength, 0), 1);
+        const passTime = Math.round(travelStart + (travelEnd - travelStart) * ratio);
+
+        if (passes.passTime !== null && passes.passTime <= passTime) continue;
+        passes.passTime = passTime;
+        passes.passDirection = direction;
+      }
     }
 
-    if (directions.size === 0) continue;
-
-    trains.push({
+    if (!selectedPasses && !neighbourPasses) continue;
+    const trainInfo = {
       trainId,
       name: getTrainDisplayName(train.name, train.numberFull),
       type: String(train.type || ''),
       from: stops[0]?.station || '',
       to: stops[stops.length - 1]?.station || '',
-      directions: [...directions].sort((left, right) => left - right),
-      passTime: bestPassTime,
-      passDirection: bestPassDirection,
-    });
+    };
+    const selectedTrain = selectedPasses && {
+      ...trainInfo,
+      directions: [...selectedPasses.directions].sort((left, right) => left - right),
+      passTime: selectedPasses.passTime,
+      passDirection: selectedPasses.passDirection,
+    };
+    if (selectedTrain) trains.push(selectedTrain);
+    if (neighbourPasses) {
+      const directions = new Set([...(selectedPasses?.directions ?? []), ...neighbourPasses.directions]);
+      const preferred = selectedPasses?.passTime != null ? selectedPasses : neighbourPasses;
+      trainsWithNeighbours?.push({
+        ...trainInfo,
+        directions: [...directions].sort((left, right) => left - right),
+        passTime: preferred.passTime,
+        passDirection: preferred.passDirection,
+      });
+    } else if (selectedTrain) {
+      trainsWithNeighbours?.push(selectedTrain);
+    }
   }
 
-  trains.sort((left, right) => {
+  const compareTrains = (left: WayTrainQueryResultItem, right: WayTrainQueryResultItem): number => {
     const leftHasPassTime = Number.isFinite(left.passTime);
     const rightHasPassTime = Number.isFinite(right.passTime);
 
@@ -692,11 +720,14 @@ export function queryTrainsByWayPoint(
       return leftHasPassTime ? -1 : 1;
     }
     return left.name.localeCompare(right.name, 'zh-Hans-CN', { numeric: true });
-  });
+  };
+  trains.sort(compareTrains);
+  trainsWithNeighbours?.sort(compareTrains);
 
   return {
     pointProjection,
     trains,
+    ...(trainsWithNeighbours ? { trainsWithNeighbours } : {}),
   };
 }
 

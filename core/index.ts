@@ -94,9 +94,10 @@ export function queryTrainsByStation(runtime: CoreRuntime, stations: readonly (r
   return freezeData(trainQueries.queryTrainsByStation(owned(runtime).core, stations.map((group) => [...group])));
 }
 
-/** 以路段和 Web Mercator 米坐标查询经过车次。 */
-export function queryTrainsByWayPoint(runtime: CoreRuntime, wayId: WayId, coordinate: Coord2D | null): WayPointQueryResult {
-  return freezeData(trainQueries.queryTrainsByWayPoint(owned(runtime).core, wayId, coordinate));
+/** 以路段和 Web Mercator 米坐标查询经过车次，可同时返回并行轨道的合计。 */
+export function queryTrainsByWayPoint(runtime: CoreRuntime, wayId: WayId, coordinate: Coord2D | null,
+  options?: { includeNeighbours?: boolean }): WayPointQueryResult {
+  return freezeData(trainQueries.queryTrainsByWayPoint(owned(runtime).core, wayId, coordinate, options?.includeNeighbours));
 }
 
 /** 按当日分钟数计算位置；不运行或非有限时间返回空列表，缓存属于该实例。 */

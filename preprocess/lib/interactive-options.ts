@@ -12,6 +12,7 @@ import {
   validateProjectName,
   validateTrainDate,
   type DownloadOptions,
+  type CrSource,
 } from './pipeline-options.ts';
 
 export interface PromptIO {
@@ -308,13 +309,14 @@ export async function collectDownloadArgs(
   const project = await askProject(io, projects, today, downloadRoot);
   const inventory = inspectProject(project.name, downloadRoot);
   showInventory(io, inventory);
-  const outputFile = command.startsWith('download-CR') ? 'train_schedule_CR.json'
+  const isCr = command.startsWith('download-CR');
+  const outputFile = isCr ? 'train_schedule_CR.json'
     : command === 'download-TR' ? 'train_schedule_TR.json' : 'data-process-0.json';
   const hasOutput = Boolean(inventory.files[outputFile]?.exists);
   const mode = project.isNew ? 'download' : await askChoice(io, '如何处理此项目的数据？', [
     ['0', '不下载，返回', 'cancel'],
     ['1', '下载缺失文件（逐文件续传）', 'download'],
-    ...(hasOutput ? [['2', '重新下载（删除已有来源文件）', 'refresh'] as [string, string, string]] : []),
+    ...(hasOutput ? [['2', isCr ? '重新下载来源' : '重新下载（删除已有来源文件）', 'refresh'] as [string, string, string]] : []),
   ], '1');
   if (mode === 'cancel') return null;
   if (project.isNew) io.write('新项目尚无数据，将在确认后下载。');
@@ -418,7 +420,7 @@ export function formatMissingPreprocessInputs(missing: string[], colors = false)
 
 /**
  * 功能：选择单独下载或重新下载某一来源，或在输入齐全时执行数据预处理。
- * 输入：问答接口、现有项目目录、默认日期、预选压缩级别、下载根目录和可复用的项目名。
+ * 输入：问答接口、现有项目目录、默认日期、压缩级别、下载根目录和可复用的项目名。
  * 输出：确认后返回参数；取消时返回 null。
  * 边界与异常：缺少输入时隐藏预处理选项；选择车次下载时才询问日期。
  * 副作用：仅通过问答接口交互，不下载或处理数据。
@@ -427,7 +429,7 @@ export async function collectPipelineArgs(
   io: PromptIO,
   projects: string[] = listProjects(),
   today: string = getTodayDateStr(),
-  defaultQuality: '9' | '11' = `${DEFAULT_BROTLI_QUALITY}`,
+  quality: '9' | '11' = `${DEFAULT_BROTLI_QUALITY}`,
   downloadRoot = PROJECTS_DIRECTORY,
   previousProject?: string,
 ): Promise<string[] | null> {
@@ -449,15 +451,15 @@ export async function collectPipelineArgs(
 
   const args = [`--projectname=${project.name}`];
   if (action === 'process') {
-    const quality = await askChoice(io, 'Brotli 压缩级别：', [
-      ['9', `较快${defaultQuality === '9' ? '（默认）' : ''}`, '9'],
-      ['11', `更小文件${defaultQuality === '11' ? '（默认）' : ''}`, '11'],
-    ], defaultQuality);
     args.push(`--brotli-quality=${quality}`);
   } else {
     if (action === 'cr') {
-      io.write('CR 数据来源：China Railway GTFS 时刻表 + RailGo 官方离线数据库补充车型');
-      args.push('--download-cr=gtfs');
+      const source = await askChoice<CrSource>(io, '选择 CR 数据来源：', [
+        ['1', 'China Railway GTFS', 'gtfs'],
+        ['2', 'RailGo 官方离线数据库', 'railgo'],
+        ['3', '路路通（lltskb）', 'lltskb'],
+      ], '1');
+      args.push(`--download-cr=${source}`);
     } else if (action === 'tr') {
       io.write('TR 数据来源：台铁 + 台湾高铁');
       args.push('--download-tr');
@@ -490,7 +492,7 @@ export async function collectPipelineArgs(
 export async function resolvePipelineOptions(args: string[] = process.argv.slice(2), previousProject?: string): Promise<PipelineOptions | null> {
   const qualityOnly = args.length === 1 && (args[0] === '--brotli-quality=9' || args[0] === '--brotli-quality=11');
   if (args.length > 0 && !qualityOnly) return parsePipelineOptions(args);
-  const defaultQuality = parseBrotliQuality(qualityOnly ? args : []) === 9 ? '9' : '11';
-  const selected = await withTerminal((io) => collectPipelineArgs(io, listProjects(), getTodayDateStr(), defaultQuality, PROJECTS_DIRECTORY, previousProject));
+  const quality = `${parseBrotliQuality(qualityOnly ? args : [])}` as const;
+  const selected = await withTerminal((io) => collectPipelineArgs(io, listProjects(), getTodayDateStr(), quality, PROJECTS_DIRECTORY, previousProject));
   return selected ? parsePipelineOptions(selected) : null;
 }

@@ -1,5 +1,11 @@
 <template>
   <Teleport v-if="attributionTarget" :to="attributionTarget">
+    <a
+      class="attribution-github-link"
+      :href="sourceCodeUrl"
+      target="_blank"
+      rel="noopener noreferrer"
+    >源码</a>
     <button
       type="button"
       class="data-sources-trigger"
@@ -28,7 +34,7 @@
           <button type="button" aria-label="关闭数据来源与许可" @click="dialogRef?.close()">关闭</button>
         </header>
 
-        <p>OCRIM 代码采用 <a :href="licenseUrl" target="_blank" rel="noopener noreferrer">MIT 许可证</a>。第三方数据、地图瓦片和商标遵循各自条款，不属于代码的 MIT 授权。</p>
+        <p><a :href="sourceCodeUrl" target="_blank" rel="noopener noreferrer">OCRIM 源码</a>采用 <a :href="licenseUrl" target="_blank" rel="noopener noreferrer">MIT 许可证</a>。第三方数据、地图瓦片和商标遵循各自条款，不属于代码的 MIT 授权。</p>
 
         <dl class="data-sources-list">
           <div>
@@ -46,7 +52,7 @@
           </div>
           <div v-else>
             <dt>CR 车次</dt>
-            <dd>时刻表来自 wensimehrp（Jeremy Gao）的 <a href="https://github.com/wensimehrp/chinese-railway-gtfs" target="_blank" rel="noopener noreferrer">China Railway GTFS</a>，采用 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>；本站按日期筛选并修正跨午夜时刻。完整车次号、车型等资料由 <a href="https://railgo.dev/" target="_blank" rel="noopener noreferrer">RailGo</a> 离线库补充，该补充库的再分发许可尚未确认。</dd>
+            <dd>CR 数据来源由项目选择。wensimehrp 的 <a href="https://github.com/wensimehrp/chinese-railway-gtfs" target="_blank" rel="noopener noreferrer">China Railway GTFS</a> 采用 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>，本站按日期筛选并修正跨午夜时刻。项目也可使用 <a href="https://railgo.dev/" target="_blank" rel="noopener noreferrer">RailGo</a> 或路路通的离线时刻表，两份离线库的再分发许可尚未确认。</dd>
           </div>
           <div v-if="!syntheticData.trains">
             <dt>TRA / THSR 车次</dt>
@@ -59,7 +65,12 @@
           </div>
         </dl>
 
-        <p class="data-sources-advisory">列车轨迹和换乘结果根据线路与时刻表推算，可能存在误差；演示数据不代表实际运营。仅供参考，出行请以铁路官方信息为准。</p>
+        <p class="data-sources-advisory">
+          <strong class="train-estimate-advisory">
+            列车轨迹、列车位置和换乘结果均根据线路与时刻表推算，可能存在误差。<br />
+            演示数据不代表实际运营。仅供参考，出行请以铁路官方信息为准。
+          </strong>
+        </p>
 
         <section aria-labelledby="data-sources-privacy-title">
           <h3 id="data-sources-privacy-title">定位与本机存储</h3>
@@ -86,6 +97,7 @@ const appBasePath = process.env.BASE_URL || '/';
 const isDevelopment = process.env.NODE_ENV === 'development';
 const licenseUrl = `${appBasePath}${isDevelopment ? 'LICENSE' : 'LICENSE.txt'}`;
 const noticesUrl = `${appBasePath}${isDevelopment ? 'THIRD_PARTY_NOTICES.md' : 'THIRD_PARTY_NOTICES.txt'}`;
+const sourceCodeUrl = 'https://github.com/0cr1m/ocrim';
 const dialogRef = ref<HTMLDialogElement | null>(null);
 const attributionTarget = shallowRef<HTMLElement | null>(null);
 let attributionObserver: MutationObserver | null = null;
@@ -114,7 +126,7 @@ defineExpose({ open });
 </script>
 
 <style scoped>
-:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger)) {
+:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
   display: none;
   flex: 0 0 auto;
   order: 1;
@@ -130,11 +142,11 @@ defineExpose({ open });
   cursor: pointer;
 }
 
-:global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger)) {
+:global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
   display: block;
 }
 
-:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger):is(:hover, :focus-visible)) {
+:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link):is(:hover, :focus-visible)) {
   color: #1d4ed8;
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
@@ -146,7 +158,7 @@ defineExpose({ open });
 }
 
 @media (max-width: 359px) {
-  :global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger)) {
+  :global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
     padding: 0 1px;
   }
 }
@@ -185,6 +197,7 @@ defineExpose({ open });
 .data-sources-list .data-sources-tdx-mark { margin-top: 10px; }
 .data-sources-tdx-mark img { display: block; width: 184px; height: auto; max-width: 100%; }
 .data-sources-advisory { padding: 12px; margin-bottom: 18px; background: #f8fafc; border-radius: 10px; }
+.data-sources-advisory .train-estimate-advisory { font-weight: 600; }
 .data-sources-content h3 { margin-bottom: 7px; }
 .data-sources-notices { margin-top: 18px; }
 </style>

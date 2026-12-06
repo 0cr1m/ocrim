@@ -266,6 +266,8 @@ for (const mode of ['development', 'preview'] as const) {
       const osm = 'data/OSM.0123456789ab.bin.br';
       const olderOsm = 'data/OSM.0123456789ab.json.br';
       const trains = 'data/trains.0123456789ab.json.br';
+      const localFile = 'local/private/fixture.json';
+      const privateFiles = [localFile, '.' + localFile];
       const assetPaths = [osm, olderOsm, trains, 'OSM.json.br', 'trains.json.br'];
       const fixtureManifest = (osmPath: string) => ({ assets: {
         'OSM.json': { path: osmPath, hash: '0123456789ab', size: compressed.length },
@@ -284,10 +286,14 @@ for (const mode of ['development', 'preview'] as const) {
         }
         const manifestPath = path.join(mode === 'development' ? published : path.join(directory, 'data'), 'data-manifest.json');
         fs.writeFileSync(manifestPath, JSON.stringify(fixtureManifest(osm)));
-        if (mode === 'development') fs.writeFileSync(path.join(published, 'report.txt'), 'local fixture');
-        const localFile = 'local/private/fixture.json';
-        fs.mkdirSync(path.dirname(path.join(root, localFile)), { recursive: true });
-        fs.writeFileSync(path.join(root, localFile), '{"privateFixture":true}');
+        if (mode === 'development') {
+          fs.writeFileSync(path.join(published, 'report.txt'), 'local fixture');
+          for (const name of privateFiles) {
+            const file = path.join(root, name);
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, '{"privateFixture":true}');
+          }
+        }
         fs.writeFileSync(path.join(directory, 'app.js.br'), compressed);
         assert.equal(typeof viteConfig, 'function');
         if (typeof viteConfig !== 'function') throw new Error('Expected a Vite configuration function');
@@ -333,9 +339,11 @@ for (const mode of ['development', 'preview'] as const) {
         assert.match(manifest.headers.get('content-type') || '', /application\/json/);
         assert.deepEqual(await manifest.json(), fixtureManifest(osm));
         if (mode === 'development') {
-          const privateFile = await fetch(url(localFile));
-          assert.equal(privateFile.status, 403);
-          await privateFile.text();
+          for (const name of privateFiles) {
+            const privateFile = await fetch(url(name));
+            assert.equal(privateFile.status, 403, name);
+            await privateFile.text();
+          }
           assert.equal((await fetch(url('data/report.txt'))).status, 404);
           assert.equal((await fetch(url(olderOsm))).status, 404);
           assert.equal((await fetch(url(osm), { method: 'POST' })).status, 405);

@@ -435,7 +435,7 @@ export function buildMergedTimelineItems(
       isStop: false,
     };
 
-    if (schedIdx < trainSchedule.length) {
+    if (schedIdx < trainSchedule.length && (type === 's' || type === 'sr')) {
       const stop = trainSchedule[schedIdx];
       if (!stop) {
         result.push(res);

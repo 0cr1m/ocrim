@@ -30,10 +30,7 @@ export function computeMapViewportSize(
  * @returns {MapFeatureAction}
  */
 export function classifyMapFeatureAction(featureType: unknown, featureId: unknown): MapFeatureAction {
-  if (featureType === 'SL' && typeof featureId === 'string') {
-    return { kind: 'rail', id: featureId };
-  }
-  if (featureType === 'DL' && typeof featureId === 'number') {
+  if ((featureType === 'SL' || featureType === 'DL') && typeof featureId === 'number') {
     return { kind: 'way', id: featureId };
   }
   if (featureType === 'P' && typeof featureId === 'string') {

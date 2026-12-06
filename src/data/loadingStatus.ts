@@ -59,7 +59,7 @@ export function formatAssetLoadingStatus(status: AssetLoadingStatusEvent): strin
   }
 
   if (status.phase === 'parsing') {
-    if (status.url === 'trains.json') return '正在解析车次与红色轨迹对比数据...';
+    if (status.url === 'trains.json') return '正在解析车次数据...';
     return `正在解析${dataLabel}...`;
   }
 

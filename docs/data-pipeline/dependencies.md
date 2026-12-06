@@ -17,7 +17,7 @@ preprocess/
 ## 2. 当前内部依赖图
 
 - `download/* -> lib/*`：下载器复用日期、JSON、网络和 OSM 输入校验工具。
-- CR 下载入口通过 `lib/cr-sources.ts` 准备两份来源快照，通过 `lib/gtfs.ts` 按开行日转换时刻表，再用 RailGo SQLite 补充车次与车站资料。阶段 5 也读取项目中已有的补充库，补全车次号和临时参考轨迹。
+- GTFS 和 RailGo 共用 `lib/cr-sources.ts` 的快照缓存。GTFS 用 `lib/gtfs.ts` 读取时刻表，RailGo 从 SQLite 读取时刻表，路路通通过 `lib/lltskb.ts` 读取 `an.db`。GTFS 和路路通共用 ZIP 成员校验。阶段 5 按车次的 `railgoCode` 读取项目中的 RailGo 数据库，补全车次号和临时参考轨迹。
 - `pipeline/data-process-0～5.ts -> lib/*|contracts.ts`：阶段保留算法与独有工作状态，共用文件读写、参数校验、元数据和相同的数据结构；阶段之间不互相导入实现。
 - `pipeline/run.ts -> lib/interactive-options.ts`：入口只编排执行顺序和子进程参数。流水线与独立下载器共用项目盘点、日期输入及确认逻辑；参数统一由 `lib/pipeline-options.ts` 解析。
 - `pipeline/data-process-5.ts` 的 CLI 只接受 `projectname` 与 `brotli-quality`，下载来源和刷新参数只属于对应下载/流水线入口。

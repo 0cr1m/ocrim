@@ -97,6 +97,8 @@ export type TrainScheduleMap = ReadonlyData<Domain.TrainScheduleMap>;
 export interface WayPointQueryResult {
   readonly pointProjection: { readonly x: number; readonly y: number; readonly alpha: number; readonly distance: number } | null;
   readonly trains: readonly WayTrainQueryResultItem[];
+  /** 按当前路段方向归一化的并行轨道合计；请求合并且有匹配轨道时提供。 */
+  readonly trainsWithNeighbours?: readonly WayTrainQueryResultItem[];
 }
 
 export type RoutePathItem = ReadonlyData<Domain.RoutePathItem>;

@@ -44,7 +44,7 @@
     </div>
     <section class="station-filters" aria-label="筛选列车">
       <div v-if="Object.keys(trainTypeFilters.prefix).length || Object.keys(trainTypeFilters.level).length" class="station-train-type-filters">
-        <div v-if="Object.keys(trainTypeFilters.prefix).length" class="station-filter-options station-train-type-options" role="group" aria-label="按车次前缀筛选列车">
+        <div v-if="Object.keys(trainTypeFilters.prefix).length" class="station-filter-options" role="group" aria-label="按车次前缀筛选列车">
           <button
             v-for="(value, key) in trainTypeFilters.prefix"
             :key="`prefix-${key}`"
@@ -56,8 +56,7 @@
             @click="value.active = !value.active"
           >{{ value.label }}</button>
         </div>
-        <span v-if="Object.keys(trainTypeFilters.prefix).length && Object.keys(trainTypeFilters.level).length" class="station-filter-divider" aria-hidden="true"></span>
-        <div v-if="Object.keys(trainTypeFilters.level).length" class="station-filter-options station-train-type-options" role="group" aria-label="按列车类型筛选列车">
+        <div v-if="Object.keys(trainTypeFilters.level).length" class="station-filter-options" role="group" aria-label="按列车类型筛选列车">
           <button
             v-for="(value, key) in trainTypeFilters.level"
             :key="`level-${key}`"
@@ -125,6 +124,17 @@
         </button>
         <button type="button" class="sort-chip" :class="{ active: tableInfo.sortBy === 'leave' }" :aria-pressed="tableInfo.sortBy === 'leave'" @click="toggleSort('leave')">
           出发 <span v-if="tableInfo.sortBy === 'leave'">{{ tableInfo.sortDir === 'asc' ? '↓' : '↑' }}</span>
+        </button>
+        <button
+          v-if="tableInfo.tableMode === 'multistation'"
+          type="button"
+          class="sort-chip"
+          :class="{ active: tableInfo.sortBy === 'duration' }"
+          :aria-pressed="tableInfo.sortBy === 'duration'"
+          :aria-label="tableInfo.sortBy === 'duration' ? `按耗时排序，${tableInfo.sortDir === 'asc' ? '从短到长' : '从长到短'}` : '按耗时排序'"
+          @click="toggleSort('duration')"
+        >
+          耗时 <span v-if="tableInfo.sortBy === 'duration'" aria-hidden="true">{{ tableInfo.sortDir === 'asc' ? '↓' : '↑' }}</span>
         </button>
       </div>
     </div>
@@ -300,7 +310,7 @@ import type {
 } from '../../../presentation/infoTypes.ts';
 import type { TrainFilterMap } from '../../../../core/index.ts';
 import type {
-  StationDirectionFilterGroup, StationDirectionFilterKey, StationDirectionFilterOption, StationTableRow,
+  StationDirectionFilterGroup, StationDirectionFilterKey, StationDirectionFilterOption, StationTableRow, StationTableSortField,
 } from '../../../presentation/stationTypes.ts';
 
 interface InfoTableCardProps {
@@ -312,7 +322,7 @@ interface InfoTableCardProps {
   tableInfo: InfoTablePayload;
   toggleStationFilter: (_groupIndex: number, _stationName: string) => void;
   trainTypeFilters: { prefix: TrainFilterMap; level: TrainFilterMap };
-  toggleSort: (_field: 'leave' | 'arrive') => void;
+  toggleSort: (_field: StationTableSortField) => void;
   sortedTrainRows: StationTableRow[];
   mouseAt?: string | null;
   trainTableMouseEnterHandler: (_trainId: string) => void;

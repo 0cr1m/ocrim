@@ -66,9 +66,10 @@
     >
       <template v-if="showInitialLoadingSources" #footer>
         <div>线路数据：OpenStreetMap；底图：CARTO。</div>
-        <div>车次数据：China Railway GTFS、RailGo、交通部TDX平臺（TRA / THSR）。</div>
-        <div>列车轨迹由本站根据线路与时刻表推算，可能存在误差。</div>
-        <div>仅供参考，出行请以铁路官方信息为准。</div>
+        <div>车次数据：China Railway GTFS、RailGo、路路通、交通部TDX平臺（TRA / THSR）。</div>
+        <p class="loading-train-estimate">
+          <strong class="train-estimate-advisory">列车轨迹和位置按线路与时刻表推算。<br />可能有误，仅供参考，以铁路官方为准。</strong>
+        </p>
         <button type="button" class="loading-sources-button" @click="dataSourcesPanelRef?.open()">数据来源与许可</button>
       </template>
     </GlobalLoadingOverlay>
@@ -290,7 +291,6 @@ const searchActions = useSearchActions({
   setInfoText,
 });
 const {
-  showRail,
   showWays,
   showStation,
   searchStationInline,
@@ -392,9 +392,7 @@ function handleMapAction(
   action: MapFeatureAction,
   coordinate: import('../core/index.ts').Coord2D | null = null
 ): boolean {
-  if (action.kind === 'rail') {
-    return showRail(action.id);
-  } else if (action.kind === 'way') {
+  if (action.kind === 'way') {
     return showWays([action.id], coordinate);
   } else if (action.kind === 'station') {
     showStation([[action.id]]);

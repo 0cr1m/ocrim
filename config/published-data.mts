@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizePath, type Plugin, type ResolvedConfig } from 'vite';
 import { readPublishedDataManifest } from '../scripts/build-contract.mts';
-import { resolveRepositoryPaths } from './paths.mts';
+import { LOCAL_DIRECTORY, resolveRepositoryPaths } from './paths.mts';
 
 const viteDefaultDeny = ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**'];
+const privateDirectories = [LOCAL_DIRECTORY, '.local'];
 
 export function publishedDataPlugin(): Plugin {
   let config: ResolvedConfig;
@@ -15,10 +16,8 @@ export function publishedDataPlugin(): Plugin {
       if (command !== 'serve') return;
       const root = path.resolve(userConfig.root ?? process.cwd());
       const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
-      const localDirectories = [...new Set([root, realRoot])].flatMap((directory) => [
-        resolveRepositoryPaths(directory).local,
-        path.join(directory, '.local'),
-      ]);
+      const localDirectories = [...new Set([root, realRoot])].flatMap((directory) =>
+        privateDirectories.map((name) => path.join(directory, name)));
       const deny = localDirectories.map((directory) => `${normalizePath(directory).replace(/[!()*?[\]{}]/g, '\\$&')}/**`);
       // Vite 用显式 deny 替换默认规则。只有 data/ 中间件可以读取发布目录。
       return { server: { fs: { deny: userConfig.server?.fs?.deny ? deny : [...viteDefaultDeny, ...deny] } } };
@@ -26,13 +25,26 @@ export function publishedDataPlugin(): Plugin {
     configResolved(resolved) { config = resolved; },
     configureServer(server) {
       const { local, published } = resolveRepositoryPaths(config.root);
-      const prefix = `${config.base}data/`;
+      const base = config.base;
+      const prefix = `${base}data/`;
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split('?', 1)[0] || '';
+        if (!pathname.startsWith(base)) return next();
+
+        let relativeUrl: string;
+        try { relativeUrl = decodeURIComponent(pathname.slice(base.length)); }
+        catch {
+          if (!pathname.startsWith(prefix)) return next();
+          response.statusCode = 400; response.end(); return;
+        }
+        // 先在 URL 层拒绝私有目录，避免静态请求依赖平台的绝对路径匹配。
+        const projectPath = path.posix.normalize(`/${relativeUrl.replaceAll('\\', '/')}`);
+        const topDirectory = projectPath.split('/', 2)[1]?.toLowerCase();
+        if (topDirectory && privateDirectories.includes(topDirectory)) {
+          response.statusCode = 403; response.end(); return;
+        }
         if (!pathname.startsWith(prefix)) return next();
-        let name: string;
-        try { name = decodeURIComponent(pathname.slice(prefix.length)); }
-        catch { response.statusCode = 400; response.end(); return; }
+        const name = relativeUrl.slice('data/'.length);
 
         let fd: number | undefined;
         try {

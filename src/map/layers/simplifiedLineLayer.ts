@@ -3,11 +3,12 @@ import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
 import MultiLineString from 'ol/geom/MultiLineString.js';
 import Feature from 'ol/Feature.js';
+import { squaredSegmentDistance } from 'ol/math.js';
 import { isUnnamedRailway } from '../../../core/rules.ts';
 
 import { isCoord2D } from './layerGeometry.ts';
 
-import type { MWay, NodeId, WayId } from '../../../core/index.ts';
+import type { Coord2D, MWay, NodeId, WayId } from '../../../core/index.ts';
 
 import type { MapStyleFactory } from '../styles/styleFactory.ts';
 
@@ -255,6 +256,40 @@ function appendMergedWayCoordinates(
   }
 }
 
+/** 在命中的简化要素内查找离点击位置最近的原始路段，仅检查该样式实际绘制的片段范围。 */
+export function findClosestSimplifiedWay(
+  wayGroups: readonly (readonly SimplifiedWayReference[])[],
+  waysMap: LayerCoreRuntime['rail']['waysMap'],
+  [x, y]: Coord2D,
+): WayId | undefined {
+  let closestWayId: WayId | undefined;
+  let bestDistance = Infinity;
+  for (const wayGroup of wayGroups) {
+    for (const [wayId, , firstSegment = 0, endSegment] of wayGroup) {
+      const way = waysMap.get(wayId);
+      if (!way) continue;
+      const limit = endSegment ?? way.ways.length;
+      for (let segmentIndex = firstSegment; segmentIndex < limit; segmentIndex++) {
+        const nodes = way.ways[segmentIndex]?.nodes;
+        if (!nodes) continue;
+        let previous: Coord2D | undefined;
+        for (const node of nodes) {
+          if (!isCoord2D(node)) continue;
+          if (previous) {
+            const distance = squaredSegmentDistance(x, y, previous[0], previous[1], node[0], node[1]);
+            if (distance < bestDistance) {
+              closestWayId = wayId;
+              bestDistance = distance;
+            }
+          }
+          previous = node;
+        }
+      }
+    }
+  }
+  return closestWayId;
+}
+
 /**
  * @param {CoreRuntime} core
  * @param {ReturnType<typeof createLayerRuntime>} state
@@ -292,6 +327,7 @@ export function getSimplifiedLineLayer(core: LayerCoreRuntime, state: LayerRunti
         type: 'SL',
         color: lineType + '/N',
         geometry: linestring,
+        wayReferences: lineGroup.ways,
       });
       if (!state.featureMap.SL.has(name)) {
         state.featureMap.SL.set(name, []);

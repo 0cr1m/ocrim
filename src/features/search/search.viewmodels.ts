@@ -17,10 +17,10 @@ import type { RouteDisplayModes } from '../../presentation/routeTypes.ts';
 
 import type {
   StationDirectionFilterGroup, StationDirectionFilterKey, StationDirectionFilterOption, StationDirectionKey, StationFilterGroup, StationQueryGroupInfo,
-  StationQueryStationInfo, StationTableRow,
+  StationQueryStationInfo, StationTableRow, StationTableSortField,
 } from '../../presentation/stationTypes.ts';
+import { getSegmentDurationMinutes } from '../../shared/formatters.ts';
 
-type SortField = 'leave' | 'arrive';
 type SortDir = 'asc' | 'desc';
 type TrainScheduleStopWithStats = Omit<TrainStop, 'arrive' | 'leave' | 'segtime' | 'segspeed'> & {
   arrive: number | string;
@@ -101,16 +101,16 @@ export function buildStationTrainTypeFilters(
 /**
  * 功能：计算下一次表格排序状态（同列切换升降序，异列重置为升序）。
  * 副作用：无。
- * @param {'leave' | 'arrive' | undefined} currentSortBy
+ * @param {StationTableSortField | undefined} currentSortBy
  * @param {'asc' | 'desc' | undefined} currentSortDir
- * @param {'leave' | 'arrive'} nextField
- * @returns {{ sortBy: 'leave' | 'arrive', sortDir: 'asc' | 'desc' }}
+ * @param {StationTableSortField} nextField
+ * @returns {{ sortBy: StationTableSortField, sortDir: SortDir }}
  */
 export function buildNextSortState(
-  currentSortBy: SortField | undefined,
+  currentSortBy: StationTableSortField | undefined,
   currentSortDir: SortDir | undefined,
-  nextField: SortField
-): { sortBy: SortField; sortDir: SortDir } {
+  nextField: StationTableSortField
+): { sortBy: StationTableSortField; sortDir: SortDir } {
   if (currentSortBy === nextField) {
     return {
       sortBy: nextField,
@@ -128,27 +128,33 @@ export function buildNextSortState(
  * 副作用：无。
  * @param {Record<string, StationTableRow> | undefined} trainTable
  * @param {TrainFilterMap} filterMap
- * @param {'leave' | 'arrive'} [sortBy='leave']
- * @param {'asc' | 'desc'} [sortDir='asc']
+ * @param {StationTableSortField} [sortBy='leave']
+ * @param {SortDir} [sortDir='asc']
  * @returns {StationTableRow[]}
  */
 export function sortTrainTableRows(
   trainTable: Record<string, StationTableRow> | undefined,
   filterMap: TrainFilterMap,
-  sortBy: 'leave' | 'arrive' = 'leave',
-  sortDir: 'asc' | 'desc' = 'asc'
+  sortBy: StationTableSortField = 'leave',
+  sortDir: SortDir = 'asc'
 ): StationTableRow[] {
   const rows = Object.values(trainTable || {}).filter((item) =>
     matchesTrainServiceFilter({ ...item.train, filterKeys: [...(item.train.filterKeys || [])] }, filterMap)
   );
 
-  const sorted = [...rows];
-  sorted.sort((a, b) => {
+  const direction = sortDir === 'asc' ? 1 : -1;
+  return rows.sort((a, b) => {
+    if (sortBy === 'duration') {
+      const aDuration = getSegmentDurationMinutes(a.leave, a.arrive);
+      const bDuration = getSegmentDurationMinutes(b.leave, b.arrive);
+      if (aDuration === null) return bDuration === null ? 0 : 1;
+      if (bDuration === null) return -1;
+      return direction * (aDuration - bDuration);
+    }
     const aVal = a[sortBy] % (24 * 60);
     const bVal = b[sortBy] % (24 * 60);
-    return sortDir === 'asc' ? aVal - bVal : bVal - aVal;
+    return direction * (aVal - bVal);
   });
-  return sorted;
 }
 
 /** 把领域方向结果附到表格行；不修改查询快照。 */

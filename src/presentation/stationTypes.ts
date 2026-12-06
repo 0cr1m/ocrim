@@ -43,6 +43,8 @@ export interface StationDirectionFilterOption {
   count: number;
 }
 
+export type StationTableSortField = 'leave' | 'arrive' | 'duration';
+
 /** 车站查询表格单行。 */
 export interface StationTableRow {
   train: TrainRecord;
