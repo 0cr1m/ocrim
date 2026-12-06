@@ -42,8 +42,8 @@
   "dependencies": {
     "brotli-dec-wasm": "^2.3.0",
     "fastpriorityqueue": "^0.8.0",
-    "ol": "^10.4.0",
-    "vue": "^3.5.41"
+    "ol": "^10.11.0",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
