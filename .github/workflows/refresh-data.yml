@@ -1,0 +1,211 @@
+name: Refresh railway data
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/refresh-data.yml
+      - scripts/update-osm-cache.sh
+  workflow_dispatch:
+    inputs:
+      train_date:
+        description: "CR train departure date (YYYY-MM-DD, defaults to today in Asia/Shanghai)"
+        type: string
+      osm_only:
+        description: "Update and validate only the OSM baseline"
+        type: boolean
+        default: false
+      verify_pages:
+        description: "Build and verify the site without deploying it"
+        type: boolean
+        default: false
+  schedule:
+    # 07:37 in Asia/Shanghai.
+    - cron: '37 23 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-railway-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == '0cr1m/ocrim' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      pages_artifact_id: ${{ steps.pages.outputs.artifact-id }}
+    env:
+      TZ: Asia/Shanghai
+      NODE_OPTIONS: --max-old-space-size=5120
+      OSM_PBF_DIR: ${{ github.workspace }}/local/osm-cache/pbf
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install preprocessing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends osmium-tool
+          npm install --global npm@10.9.8 --no-fund --no-audit
+          npm ci --no-audit --no-fund
+
+      - name: Restore OSM extracts
+        uses: actions/cache/restore@v6
+        with:
+          path: local/osm-cache/pbf
+          key: osm-pbf-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: osm-pbf-v1-
+
+      - name: Apply Geofabrik updates
+        id: osm
+        run: bash scripts/update-osm-cache.sh
+
+      - name: Rebuild and verify railway input
+        run: npm run download-OSM:osmium -- --projectname=cloud --skip-download --force
+
+      - name: Save updated OSM extracts
+        if: steps.osm.outputs.changed == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: local/osm-cache/pbf
+          key: osm-pbf-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Download schedules, preprocess and verify
+        if: '!inputs.osm_only'
+        env:
+          REQUESTED_DATE: ${{ inputs.train_date }}
+        run: |
+          train_date="${REQUESTED_DATE:-$(date +%F)}"
+          npm run download-TR -- --projectname=cloud --train-date="$train_date"
+          npm run preprocess -- --projectname=cloud --download-cr=railgo --refresh --train-date="$train_date"
+          npm run preprocess:validate
+
+      - name: Save validated data
+        if: '!inputs.osm_only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ocrim-data-${{ github.run_id }}-${{ github.run_attempt }}
+          path: local/published/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Build and verify the Pages site
+        if: '!inputs.osm_only'
+        env:
+          APP_BASE_PATH: /
+          SW_REQUIRE_OFFLINE_DATA: '1'
+          VUE_APP_CARTO_BASEMAP_API_KEY: ${{ secrets.CARTO_BASEMAP_API_KEY }}
+        run: npm run build:nomap
+
+      - name: Save the verified site
+        id: pages
+        if: '!inputs.osm_only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ocrim-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/web/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: refresh
+    if: ${{ !inputs.verify_pages && needs.refresh.outputs.pages_artifact_id != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check Pages configuration
+        id: configuration
+        env:
+          CONFIGURED: ${{ secrets.PAGES_PUBLISH_TOKEN != '' && secrets.CARTO_BASEMAP_API_KEY != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::notice::Pages deployment is waiting for PAGES_PUBLISH_TOKEN and CARTO_BASEMAP_API_KEY."
+          fi
+
+      - uses: actions/download-artifact@v8
+        if: steps.configuration.outputs.configured == 'true'
+        with:
+          artifact-ids: ${{ needs.refresh.outputs.pages_artifact_id }}
+          path: site
+
+      - uses: actions/checkout@v6
+        if: steps.configuration.outputs.configured == 'true'
+        with:
+          repository: 0cr1m/0cr1m.github.io
+          ref: main
+          token: ${{ secrets.PAGES_PUBLISH_TOKEN }}
+          path: pages
+
+      - name: Publish and verify the site
+        if: steps.configuration.outputs.configured == 'true'
+        shell: bash
+        run: |
+          manifest=data/data-manifest.json
+          test -s site/index.html
+          test -s site/service-worker.js
+          test -z "$(find site -type l -print -quit)"
+
+          train_date_filter='.assets["trains.json"].metadata.trainScheduleDate'
+          train_date=$(jq -er "$train_date_filter" "site/$manifest")
+          [[ "$train_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          if [[ -f "pages/$manifest" ]]; then
+            live_date=$(jq -r "$train_date_filter // empty" "pages/$manifest")
+            if [[ "$live_date" > "$train_date" ]]; then
+              printf 'Skipping %s because Pages already has %s.\n' "$train_date" "$live_date"
+              exit 0
+            fi
+          fi
+
+          osm_asset=$(jq -er '.assets["OSM.json"].path' "site/$manifest")
+          trains_asset=$(jq -er '.assets["trains.json"].path' "site/$manifest")
+          [[ "$osm_asset" =~ ^data/OSM\.[a-f0-9]+\.bin\.br$ ]]
+          [[ "$trains_asset" =~ ^data/trains\.[a-f0-9]+\.json\.br$ ]]
+          test -s "site/$osm_asset"
+          test -s "site/$trains_asset"
+
+          rsync -ac --delete --chmod=Fu=rw,Fgo=r,Du=rwx,Dgo=rx \
+            --exclude='/.git' --exclude='/.nojekyll' --exclude='/CNAME' \
+            --exclude='/README.md' --exclude='/.github/' site/ pages/
+          touch pages/.nojekyll
+          git -C pages add -A
+          if ! git -C pages diff --cached --quiet; then
+            git -C pages -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Publish OCRIM data for $train_date"
+            git -C pages push origin HEAD:refs/heads/main
+          fi
+
+          matches_live() {
+            local path=$1
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              --header 'Accept-Encoding: identity' \
+              --output "$RUNNER_TEMP/pages-check" \
+              "https://0cr1m.github.io/$path?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$SECONDS" &&
+              cmp -s "site/$path" "$RUNNER_TEMP/pages-check"
+          }
+
+          deadline=$((SECONDS + 480))
+          while (( SECONDS < deadline )); do
+            if matches_live "$manifest" && matches_live index.html &&
+              matches_live service-worker.js && matches_live "$osm_asset" && matches_live "$trains_asset"; then
+              printf 'Published OCRIM data for %s at https://0cr1m.github.io/\n' "$train_date"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Pages did not serve the verified site and data within eight minutes."
+          exit 1

@@ -141,8 +141,8 @@ export async function prepareCrSource(directory: string, source: 'gtfs' | 'railg
       const databaseDate = validateTrainDate(`${version.db.slice(0, 4)}-${version.db.slice(4, 6)}-${version.db.slice(6)}`);
       const response = await transport.getJson(DOWNLOAD_URL);
       if (!isRecord(response) || response.code !== 200 || typeof response.url !== 'string') throw new Error('RailGo 官方下载地址响应无效。');
-      const url = new URL(response.url);
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('RailGo 官方下载地址必须为 HTTPS。');
+      const url = URL.parse(response.url);
+      if (url?.protocol !== 'https:' || url.username || url.password) throw new Error('RailGo 官方下载地址必须为 HTTPS。');
       const archiveDate = /\/(\d{8})\.zip$/.exec(url.pathname)?.[1];
       if (archiveDate && archiveDate !== version.db) throw new Error('RailGo 官方版本与下载包日期不一致。');
       const zip = path.join(staging, 'database.zip');
