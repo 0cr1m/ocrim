@@ -69,6 +69,8 @@ jobs:
 
       - name: Apply Geofabrik updates
         id: osm
+        env:
+          OSM_ALLOW_STALE_CACHE: ${{ !inputs.osm_only }}
         run: bash scripts/update-osm-cache.sh
 
       - name: Rebuild and verify railway input
