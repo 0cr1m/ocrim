@@ -11,6 +11,15 @@ on:
       train_date:
         description: "CR train departure date (YYYY-MM-DD, defaults to today in Asia/Shanghai)"
         type: string
+      cr_source:
+        description: "CR schedule source (default uses repository variable CR_DATA_SOURCE, fallback railgo)"
+        type: choice
+        default: default
+        options:
+          - default
+          - railgo
+          - lltskb
+          - gtfs
       osm_only:
         description: "Update and validate only the OSM baseline"
         type: boolean
@@ -87,10 +96,25 @@ jobs:
         if: '!inputs.osm_only'
         env:
           REQUESTED_DATE: ${{ inputs.train_date }}
+          INPUT_CR_SOURCE: ${{ inputs.cr_source }}
+          REPO_CR_SOURCE: ${{ vars.CR_DATA_SOURCE }}
         run: |
           train_date="${REQUESTED_DATE:-$(date +%F)}"
+          cr_source="${INPUT_CR_SOURCE:-}"
+          if [[ -z "$cr_source" || "$cr_source" == "default" ]]; then
+            cr_source="${REPO_CR_SOURCE:-railgo}"
+          fi
+          cr_source=$(printf '%s' "$cr_source" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+          case "$cr_source" in
+            railgo|lltskb|gtfs) ;;
+            *)
+              echo "::error::Unsupported CR data source '$cr_source'. Expected one of: railgo, lltskb, gtfs."
+              exit 1
+              ;;
+          esac
+          printf 'Using CR data source: %s (train date: %s)\n' "$cr_source" "$train_date"
           npm run download-TR -- --projectname=cloud --train-date="$train_date"
-          npm run preprocess -- --projectname=cloud --download-cr=railgo --refresh --train-date="$train_date"
+          npm run preprocess -- --projectname=cloud --download-cr="$cr_source" --refresh --train-date="$train_date"
           npm run preprocess:validate
 
       - name: Save validated data
