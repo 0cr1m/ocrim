@@ -7,7 +7,7 @@ staging=$(mktemp -d "$pbf_dir/.replication.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 
 download() {
-  curl --fail --silent --show-error --location --retry 2 --retry-all-errors --connect-timeout 15 \
+  curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 \
     --max-time "${3:-900}" --speed-limit 1024 --speed-time 120 \
     --proto "=https" --proto-redir "=https" \
     --user-agent "OCRIM-OSM-replication/1.0" --output "$2" "$1"
@@ -17,7 +17,8 @@ download_snapshot() {
   local region=$1 destination=$2 url redirect
   url="https://download.geofabrik.de/asia/$region/$region-latest.osm.pbf"
   # Geofabrik's latest alias can point to an HTTP URL for the dated file.
-  redirect=$(curl --fail --silent --show-error --head --retry 2 --retry-all-errors --max-time 30 \
+  redirect=$(curl --fail --silent --show-error --head --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 30 \
+    --proto "=https" --user-agent "OCRIM-OSM-replication/1.0" \
     --output /dev/null --write-out '%{redirect_url}' "$url")
   if [[ -n "$redirect" ]]; then
     if [[ ! "$redirect" =~ ^https?://download\.geofabrik\.de/asia/$region/$region-[0-9]{6}\.osm\.pbf$ ]]; then

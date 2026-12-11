@@ -25,7 +25,7 @@ async function retrySourceIo<T>(action: () => Promise<T>): Promise<T> {
     try { return await action(); } catch (error) {
       const code = isRecord(error) && typeof error.code === 'string' ? error.code : '';
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      const retryable = ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ERR_STREAM_PREMATURE_CLOSE'].includes(code)
+      const retryable = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'ERR_STREAM_PREMATURE_CLOSE'].includes(code)
         || (status !== undefined && status >= 500 && status < 600);
       if (attempt === 2 || !retryable) throw error;
       await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 500));
@@ -33,12 +33,32 @@ async function retrySourceIo<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+function describeTransportError(error: unknown): string {
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+  if (typeof status === 'number') return `HTTP ${status}`;
+  const code = isRecord(error) && typeof error.code === 'string' && error.code ? error.code : '';
+  return code;
+}
+
+async function requestJson(url: string): Promise<{ ok: true; data: unknown } | { ok: false; detail: string }> {
+  try {
+    return {
+      ok: true,
+      data: await retrySourceIo(async () => (await axios.get<unknown>(url, { timeout: 30000, maxContentLength: 1024 * 1024,
+        headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' } })).data),
+    };
+  } catch (error) {
+    return { ok: false, detail: describeTransportError(error) };
+  }
+}
+
 export const crSourceTransport: CrSourceTransport = {
   async getJson(url) {
-    try {
-      return await retrySourceIo(async () => (await axios.get<unknown>(url, { timeout: 30000, maxContentLength: 1024 * 1024,
-        headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' } })).data);
-    } catch { throw new Error('CR 来源元数据获取失败，请稍后重试。'); }
+    const result = await requestJson(url);
+    if (!result.ok) {
+      throw new Error(result.detail ? `CR 来源元数据获取失败（${result.detail}），请稍后重试。` : 'CR 来源元数据获取失败，请稍后重试。');
+    }
+    return result.data;
   },
   async download(url, destination, onProgress) {
     try {
@@ -85,6 +105,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function sanitizeDiagnosticText(text: string): string {
+  return text.replace(/https?:\/\/\S+/gi, '[url]').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+function describeRailgoDownloadResponse(value: unknown): string {
+  if (isRecord(value)) {
+    const parts: string[] = [];
+    if ('code' in value) {
+      const code = typeof value.code === 'number' || typeof value.code === 'string' ? String(value.code) : typeof value.code;
+      parts.push(`code=${code}`);
+    }
+    parts.push(`urlType=${typeof value.url}`);
+    const keys = Object.keys(value).slice(0, 8);
+    if (keys.length) parts.push(`keys=${keys.join(',')}`);
+    const message = ['message', 'msg', 'error']
+      .map((key) => value[key])
+      .find((item): item is string => typeof item === 'string' && item.trim().length > 0);
+    if (message) parts.push(`message="${sanitizeDiagnosticText(message)}"`);
+    return parts.join(', ');
+  }
+  if (typeof value === 'string') {
+    const snippet = sanitizeDiagnosticText(value);
+    return snippet ? `type=string, length=${value.length}, body="${snippet}"` : `type=string, length=${value.length}`;
+  }
+  return `type=${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value}`;
+}
+
+function isValidRailgoDownloadResponse(value: unknown): value is { code: 200; url: string } {
+  return isRecord(value) && value.code === 200 && typeof value.url === 'string';
+}
+
+function isRetryableRailgoDownloadResponse(value: unknown): boolean {
+  if (typeof value === 'string') return true;
+  if (!isRecord(value)) return false;
+  if (value.code === undefined) return true;
+  const code = typeof value.code === 'number' ? value.code
+    : typeof value.code === 'string' && /^\d+$/.test(value.code) ? Number(value.code) : undefined;
+  return code !== undefined && (code >= 500 || code === 429 || code === 408);
+}
+
+async function fetchRailgoDownloadResponse(transport: CrSourceTransport, retryDelayMs: number): Promise<{ code: 200; url: string }> {
+  let response: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await transport.getJson(DOWNLOAD_URL);
+    if (isValidRailgoDownloadResponse(response)) return response;
+    if (attempt === 2 || !isRetryableRailgoDownloadResponse(response)) break;
+    if (retryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * retryDelayMs));
+  }
+  throw new Error(`RailGo 官方下载地址响应无效（${describeRailgoDownloadResponse(response)}）。`);
+}
+
 export async function hashSource(file: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
@@ -105,7 +176,7 @@ function readMetadata(file: string, source: SourceMetadata['source']): SourceMet
 }
 
 /** 现有 RailGo source.json 可直接复用；两份来源分别保留 SHA-256。 */
-export async function prepareCrSource(directory: string, source: 'gtfs' | 'railgo', refresh: boolean, transport: CrSourceTransport): Promise<PreparedCrSource> {
+export async function prepareCrSource(directory: string, source: 'gtfs' | 'railgo', refresh: boolean, transport: CrSourceTransport, retryDelayMs = 1500): Promise<PreparedCrSource> {
   const root = path.join(directory, source), filename = source === 'gtfs' ? 'feed.zip' : 'railgo.sqlite';
   const target = path.join(root, filename), metadataPath = path.join(root, 'source.json');
   const cached = readMetadata(metadataPath, source === 'gtfs' ? 'ChinaRailwayGTFS' : 'RailGo-offline');
@@ -139,8 +210,7 @@ export async function prepareCrSource(directory: string, source: 'gtfs' | 'railg
       if (!isRecord(version) || !Number.isSafeInteger(version.latest_db) || Number(version.latest_db) < 0
         || typeof version.db !== 'string' || !/^\d{8}$/.test(version.db)) throw new Error('RailGo 官方版本响应无效。');
       const databaseDate = validateTrainDate(`${version.db.slice(0, 4)}-${version.db.slice(4, 6)}-${version.db.slice(6)}`);
-      const response = await transport.getJson(DOWNLOAD_URL);
-      if (!isRecord(response) || response.code !== 200 || typeof response.url !== 'string') throw new Error('RailGo 官方下载地址响应无效。');
+      const response = await fetchRailgoDownloadResponse(transport, retryDelayMs);
       const url = URL.parse(response.url);
       if (url?.protocol !== 'https:' || url.username || url.password) throw new Error('RailGo 官方下载地址必须为 HTTPS。');
       const archiveDate = /\/(\d{8})\.zip$/.exec(url.pathname)?.[1];

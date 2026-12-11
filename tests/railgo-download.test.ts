@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { baseTrain, createDatabase, zipDatabase } from './fixtures/cr-download.ts';
 import { runDownloadCRRailgo } from '../preprocess/download/download-CR-railgo.ts';
+import { prepareCrSource } from '../preprocess/lib/cr-sources.ts';
 import { extractRailgoDatabase } from '../preprocess/lib/railgo-archive.ts';
 import { parseRailgoTrainNumbers, withRailgoTrainNumbers } from '../preprocess/lib/railgo-train-numbers.ts';
 import { readTemporaryRailgoGeometry, withTemporaryRailgoGeometry } from '../preprocess/lib/temporary-railgo-geometry.ts';
@@ -124,4 +125,49 @@ test('RailGo ZIP extraction accepts stored/deflate and rejects duplicate, missin
     fs.writeFileSync(archive, zip);
     await assert.rejects(extractRailgoDatabase(archive, path.join(root, `invalid-${index}.sqlite`)));
   }
+});
+
+test('RailGo download URL retries transient invalid payloads and sanitizes error diagnostics', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrim-railgo-retry-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const database = path.join(root, 'source.sqlite');
+  createDatabase(database);
+  const archiveBytes = zipDatabase(fs.readFileSync(database));
+  let downloadCalls = 0;
+  const retryingTransport = {
+    getJson: async (url: string) => {
+      if (url.endsWith('/info')) return { latest_db: 72, db: '20261206' };
+      downloadCalls++;
+      if (downloadCalls === 1) return { code: 503, message: 'upstream busy' };
+      if (downloadCalls === 2) return '<html>temporarily unavailable</html>';
+      return { code: 200, url: 'https://fixture.invalid/20261206.zip' };
+    },
+    download: async (_url: string, destination: string) => fs.writeFileSync(destination, archiveBytes),
+  };
+  const prepared = await prepareCrSource(root, 'railgo', true, retryingTransport, 0);
+  prepared.cleanup();
+  assert.equal(downloadCalls, 3);
+
+  let permanentCalls = 0;
+  const deniedTransport = {
+    getJson: async (url: string) => {
+      if (url.endsWith('/info')) return { latest_db: 72, db: '20261206' };
+      permanentCalls++;
+      return { code: 403, msg: 'blocked https://secret.invalid/token?sig=abc', url: 'https://signed.invalid/secret?sig=xyz' };
+    },
+    download: async () => assert.fail('must not download on invalid response'),
+  };
+  await assert.rejects(
+    prepareCrSource(root, 'railgo', true, deniedTransport, 0),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /RailGo 官方下载地址响应无效/);
+      assert.match(error.message, /code=403/);
+      assert.match(error.message, /message="blocked \[url\]"/);
+      assert.ok(!error.message.includes('secret.invalid'));
+      assert.ok(!error.message.includes('signed.invalid'));
+      return true;
+    },
+  );
+  assert.equal(permanentCalls, 1);
 });
