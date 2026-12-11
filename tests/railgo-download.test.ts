@@ -138,15 +138,16 @@ test('RailGo download URL retries transient invalid payloads and sanitizes error
     getJson: async (url: string) => {
       if (url.endsWith('/info')) return { latest_db: 72, db: '20261206' };
       downloadCalls++;
-      if (downloadCalls === 1) return { code: 503, message: 'upstream busy' };
-      if (downloadCalls === 2) return '<html>temporarily unavailable</html>';
+      if (downloadCalls === 1) return { code: 101, msg: '接口访问错误: Read timed out.' };
+      if (downloadCalls === 2) return { code: 503, message: 'upstream busy' };
+      if (downloadCalls === 3) return '<html>temporarily unavailable</html>';
       return { code: 200, url: 'https://fixture.invalid/20261206.zip' };
     },
     download: async (_url: string, destination: string) => fs.writeFileSync(destination, archiveBytes),
   };
   const prepared = await prepareCrSource(root, 'railgo', true, retryingTransport, 0);
   prepared.cleanup();
-  assert.equal(downloadCalls, 3);
+  assert.equal(downloadCalls, 4);
 
   let permanentCalls = 0;
   const deniedTransport = {

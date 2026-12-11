@@ -142,15 +142,19 @@ function isRetryableRailgoDownloadResponse(value: unknown): boolean {
   if (value.code === undefined) return true;
   const code = typeof value.code === 'number' ? value.code
     : typeof value.code === 'string' && /^\d+$/.test(value.code) ? Number(value.code) : undefined;
-  return code !== undefined && (code >= 500 || code === 429 || code === 408);
+  if (code !== undefined && (code === 101 || code >= 500 || code === 429 || code === 408)) return true;
+  return ['message', 'msg', 'error'].some((key) => typeof value[key] === 'string' && /timed?\s*out|接口访问错误/i.test(value[key]));
 }
+
+const RAILGO_DOWNLOAD_URL_MAX_ATTEMPTS = 5;
 
 async function fetchRailgoDownloadResponse(transport: CrSourceTransport, retryDelayMs: number): Promise<{ code: 200; url: string }> {
   let response: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < RAILGO_DOWNLOAD_URL_MAX_ATTEMPTS; attempt++) {
     response = await transport.getJson(DOWNLOAD_URL);
     if (isValidRailgoDownloadResponse(response)) return response;
-    if (attempt === 2 || !isRetryableRailgoDownloadResponse(response)) break;
+    if (attempt === RAILGO_DOWNLOAD_URL_MAX_ATTEMPTS - 1 || !isRetryableRailgoDownloadResponse(response)) break;
+    console.warn(`RailGo 官方下载地址响应异常（${describeRailgoDownloadResponse(response)}），第 ${attempt + 1}/${RAILGO_DOWNLOAD_URL_MAX_ATTEMPTS - 1} 次重试。`);
     if (retryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * retryDelayMs));
   }
   throw new Error(`RailGo 官方下载地址响应无效（${describeRailgoDownloadResponse(response)}）。`);
@@ -176,7 +180,7 @@ function readMetadata(file: string, source: SourceMetadata['source']): SourceMet
 }
 
 /** 现有 RailGo source.json 可直接复用；两份来源分别保留 SHA-256。 */
-export async function prepareCrSource(directory: string, source: 'gtfs' | 'railgo', refresh: boolean, transport: CrSourceTransport, retryDelayMs = 1500): Promise<PreparedCrSource> {
+export async function prepareCrSource(directory: string, source: 'gtfs' | 'railgo', refresh: boolean, transport: CrSourceTransport, retryDelayMs = 2000): Promise<PreparedCrSource> {
   const root = path.join(directory, source), filename = source === 'gtfs' ? 'feed.zip' : 'railgo.sqlite';
   const target = path.join(root, filename), metadataPath = path.join(root, 'source.json');
   const cached = readMetadata(metadataPath, source === 'gtfs' ? 'ChinaRailwayGTFS' : 'RailGo-offline');
