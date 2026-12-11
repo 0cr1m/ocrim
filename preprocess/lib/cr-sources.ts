@@ -52,6 +52,26 @@ async function requestJson(url: string): Promise<{ ok: true; data: unknown } | {
   }
 }
 
+async function downloadToFile(url: string, destination: string, onProgress?: (received: number, total?: number) => void): Promise<string | undefined> {
+  try {
+    await retrySourceIo(async () => {
+      const response = await axios.get<Readable>(url, { responseType: 'stream', timeout: 60000,
+        signal: AbortSignal.timeout(10 * 60 * 1000), headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' },
+        ...(onProgress && { onDownloadProgress: ({ loaded, total }) => onProgress(loaded, total) }),
+      });
+      const output = fs.createWriteStream(destination, { flags: 'wx' });
+      let ownsFile = false;
+      output.once('open', () => { ownsFile = true; });
+      try { await pipeline(response.data, output); }
+      catch (error) { if (ownsFile) fs.rmSync(destination, { force: true }); throw error; }
+    });
+    return undefined;
+  } catch (error) {
+    // 不传播含临时签名 URL 的 Axios 错误，仅保留状态码或网络错误码。
+    return describeTransportError(error) || 'unknown';
+  }
+}
+
 export const crSourceTransport: CrSourceTransport = {
   async getJson(url) {
     const result = await requestJson(url);
@@ -61,21 +81,9 @@ export const crSourceTransport: CrSourceTransport = {
     return result.data;
   },
   async download(url, destination, onProgress) {
-    try {
-      await retrySourceIo(async () => {
-        const response = await axios.get<Readable>(url, { responseType: 'stream', timeout: 60000,
-          signal: AbortSignal.timeout(10 * 60 * 1000), headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' },
-          ...(onProgress && { onDownloadProgress: ({ loaded, total }) => onProgress(loaded, total) }),
-        });
-        const output = fs.createWriteStream(destination, { flags: 'wx' });
-        let ownsFile = false;
-        output.once('open', () => { ownsFile = true; });
-        try { await pipeline(response.data, output); }
-        catch (error) { if (ownsFile) fs.rmSync(destination, { force: true }); throw error; }
-      });
-    } catch {
-      // 不传播含临时签名 URL 的 Axios 错误。
-      throw new Error('CR 来源文件下载失败，请重试。');
+    const detail = await downloadToFile(url, destination, onProgress);
+    if (detail) {
+      throw new Error(detail === 'unknown' ? 'CR 来源文件下载失败，请重试。' : `CR 来源文件下载失败（${detail}），请重试。`);
     }
   },
 };
