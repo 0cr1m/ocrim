@@ -5,6 +5,7 @@ import {
   isValidIsoDate,
   isValidTrainScheduleEntryKey,
   prepareTrainServiceCalendar,
+  shiftIsoDate,
 } from '../codecs/trainServiceCalendar.ts';
 
 import type {
@@ -16,6 +17,7 @@ import { getTrainSearchNames, normalizeTrainIdentity } from '../rules/trainIdent
 import type { PublishedTrainRoutePaths } from '../codecs/trainRouteEncoding.ts';
 
 const MINUTES_PER_DAY = 24 * 60;
+const MAX_CROSS_DAY_LOOKBACK = 7;
 
 /** 发布时刻表的停站；运行时分钟值由规范化函数单独生成。 */
 export type RawTrainStop = {
@@ -217,16 +219,22 @@ export function* normalizeTrainScheduleSteps(
   const stationPinyinByName = normalizeStationPinyinByName(data);
 
   let activeDate: string | undefined;
-  let activeDateIndex = -1;
   let availableDates: string[] | undefined;
+  const lookbackEntries: Array<{ offset: number; originDate: string; dateIndex: number }> = [];
   if (serviceCalendar) {
     activeDate = options.date ?? serviceCalendar.defaultDate;
     const resolvedIndex = serviceCalendar.dateIndexByDate.get(activeDate);
     if (resolvedIndex === undefined) {
       throw new RangeError(`时刻表不包含日期 ${activeDate}`);
     }
-    activeDateIndex = resolvedIndex;
     availableDates = [...serviceCalendar.dates];
+    for (let offset = 0; offset <= MAX_CROSS_DAY_LOOKBACK; offset += 1) {
+      const originDate = offset === 0 ? activeDate : shiftIsoDate(activeDate, -offset);
+      const dateIndex = serviceCalendar.dateIndexByDate.get(originDate);
+      if (dateIndex !== undefined) {
+        lookbackEntries.push({ offset, originDate, dateIndex });
+      }
+    }
   } else {
     const rawMetadata = (data as Record<string, unknown> | null | undefined)?.metadata;
     const metadataDate = rawMetadata && typeof rawMetadata === 'object' && !Array.isArray(rawMetadata)
@@ -243,6 +251,14 @@ export function* normalizeTrainScheduleSteps(
     }
     if (activeDate) availableDates = [activeDate];
   }
+
+  type CalendarTrainCandidate = {
+    train: TrainRecord;
+    offsets: number[];
+    originDates: string[];
+  };
+  const candidatesByCanonicalId = new Map<string, CalendarTrainCandidate[]>();
+  const claimedOriginDatesByCanonicalId = new Map<string, Set<string>>();
 
   for (const entryKey of Object.keys(data || {})) {
     yield;
@@ -268,20 +284,27 @@ export function* normalizeTrainScheduleSteps(
       || !Array.from(train.numberFull).every((number) => typeof number === 'string' && Boolean(number.trim())))) {
       throw new Error(`车次 ${entryKey} 的 numberFull 必须为非空车次号数组`);
     }
+
+    let preMatchedLookbacks: Array<{ offset: number; originDate: string }> | undefined;
     if (serviceCalendar) {
       if (!isValidTrainScheduleEntryKey(entryKey, identity.id)) {
         throw new Error(`车次字典 key 必须等于 id 或其变体键: ${entryKey} !== ${identity.id}`);
       }
-      if (!isTrainActiveOnDate(train.serviceDays, serviceCalendar, activeDateIndex, `车次 ${entryKey}`)) {
+      // 先以 O(1) 位图校验 serviceDays 并预筛 D..D-MAX_CROSS_DAY_LOOKBACK，避免对停运车次解码路径。
+      preMatchedLookbacks = [];
+      for (const entry of lookbackEntries) {
+        if (isTrainActiveOnDate(train.serviceDays, serviceCalendar, entry.dateIndex, `车次 ${entryKey}`)) {
+          preMatchedLookbacks.push({ offset: entry.offset, originDate: entry.originDate });
+        }
+      }
+      if (preMatchedLookbacks.length === 0) {
         if (consumeOwnedInput) data[entryKey] = undefined;
         continue;
-      }
-      if (trainsMap.has(identity.id)) {
-        throw new Error(`车次 ${identity.id} 在 ${activeDate} 存在重复开行记录`);
       }
     } else if (entryKey !== identity.id) {
       throw new Error(`车次字典 key 必须等于 id: ${entryKey} !== ${identity.id}`);
     }
+
     const trainId = identity.id;
     rawStops.forEach((stop, index) => {
       if (
@@ -299,6 +322,89 @@ export function* normalizeTrainScheduleSteps(
     if (service.network !== identity.network) {
       throw new Error(`车次 ${trainId} 的分类网络与身份网络不一致`);
     }
+
+    const stops = createInitialTrainStops(rawStops, trainId);
+    let skipRollover = false;
+    for (let i = 0; i < stops.length; i++) {
+      const stop = stops[i]!;
+      const station = stationsById.get(stop.stationId);
+      if (!station) {
+        options.warnLog?.(`车次 ${trainId} 的站点 ${stop.stationId} 未在 stationsById 中找到`);
+        skipRollover = true;
+        continue;
+      }
+      if (!Array.isArray(station.pos) || station.pos.length < 2
+        || !Number.isFinite(station.pos[0]) || !Number.isFinite(station.pos[1])) {
+        throw new Error(`车次 ${trainId} 的站点 ${stop.stationId} 坐标无效`);
+      }
+      stop.station = station.name;
+    }
+
+    let daySpan = 0;
+    if (!skipRollover) {
+      const rolloverMaxSpeedKmh = service.rolloverMaxSpeedKmh;
+      if (typeof rolloverMaxSpeedKmh !== 'number' || !Number.isFinite(rolloverMaxSpeedKmh) || rolloverMaxSpeedKmh <= 0) {
+        throw new Error(`车次 ${trainId} 缺少有效的跨午夜速度上限`);
+      }
+      let dayId = 0;
+      for (let i = 0; i < stops.length; i++) {
+        const stop = stops[i]!;
+        const arrive = stop.arrive;
+        const leave = stop.leave;
+
+        if (i > 0) {
+          const previousStop = stops[i - 1]!;
+          const p1 = stationsById.get(previousStop.stationId)!.pos;
+          const p2 = stationsById.get(stop.stationId)!.pos;
+          const dist = Math.sqrt(Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2)) / 1000;
+          if (!Number.isFinite(dist)) throw new Error(`车次 ${trainId} 的停站间距离无效`);
+          try {
+            dayId = resolveArrivalDay({ currentDay: dayId, previousLeave: previousStop.leave,
+              arrivalClock: arrive, distanceKm: dist, maximumSpeedKmh: rolloverMaxSpeedKmh });
+          } catch (cause) {
+            throw new Error(`车次 ${trainId} 第 ${i + 1} 个停靠点的跨午夜时间计算无效`, { cause });
+          }
+        }
+        stop.arrive = arrive + dayId * MINUTES_PER_DAY;
+        if (arrive > leave) dayId += 1;
+        stop.leave = leave + dayId * MINUTES_PER_DAY;
+      }
+      const lastLeave = stops[stops.length - 1]?.leave ?? 0;
+      daySpan = Math.max(0, Math.floor(lastLeave / MINUTES_PER_DAY));
+    }
+
+    let activeOffsets: number[] | undefined;
+    let activeOriginDates: string[] | undefined;
+    if (serviceCalendar && activeDate && preMatchedLookbacks) {
+      const matched = preMatchedLookbacks.filter((item) => item.offset <= daySpan);
+      if (daySpan > MAX_CROSS_DAY_LOOKBACK) {
+        for (let offset = MAX_CROSS_DAY_LOOKBACK + 1; offset <= daySpan; offset += 1) {
+          const originDate = shiftIsoDate(activeDate, -offset);
+          const dateIndex = serviceCalendar.dateIndexByDate.get(originDate);
+          if (dateIndex !== undefined && isTrainActiveOnDate(train.serviceDays, serviceCalendar, dateIndex, `车次 ${entryKey}`)) {
+            matched.push({ offset, originDate });
+          }
+        }
+      }
+      if (matched.length === 0) {
+        if (consumeOwnedInput) data[entryKey] = undefined;
+        continue;
+      }
+      let claimed = claimedOriginDatesByCanonicalId.get(trainId);
+      if (!claimed) {
+        claimed = new Set<string>();
+        claimedOriginDatesByCanonicalId.set(trainId, claimed);
+      }
+      for (const item of matched) {
+        if (claimed.has(item.originDate)) {
+          throw new Error(`车次 ${trainId} 在 ${item.originDate} 存在重复开行记录`);
+        }
+        claimed.add(item.originDate);
+      }
+      activeOffsets = matched.map((item) => item.offset);
+      activeOriginDates = matched.map((item) => item.originDate);
+    }
+
     const {
       route: rawRoute,
       labelPrefix: _labelPrefix,
@@ -311,63 +417,47 @@ export function* normalizeTrainScheduleSteps(
       ...rawTrainFields,
       ...service,
       ...identity,
+      ...(serviceCalendar ? { canonicalId: trainId } : {}),
       ...(train.numberFull ? { numberFull: [...new Set(train.numberFull.map((number) => number.trim()))] } : {}),
-      stops: createInitialTrainStops(rawStops, trainId),
+      stops,
       ...(rawRoute ? { route: decodeTrainRoute(rawRoute, routeReader, `车次 ${trainId}`) }
         : rawRoute === null ? { route: null } : {}),
+      ...(activeOffsets ? { serviceDayOffsets: activeOffsets } : {}),
+      ...(activeOriginDates ? { serviceOriginDates: activeOriginDates } : {}),
     };
-    trainsMap.set(trainId, normalizedTrain);
-    getTrainSearchNames(normalizedTrain.name, normalizedTrain.numberFull).forEach((name) => {
-      const trainIds = trainIdsByName.get(name) || [];
-      if (!trainIds.includes(trainId)) trainIds.push(trainId);
-      trainIdsByName.set(name, trainIds);
-    });
-
-    let skip = false;
-    for (let i = 0; i < normalizedTrain.stops.length; i++) {
-      const stop = normalizedTrain.stops[i]!;
-      const station = stationsById.get(stop.stationId);
-      if (!station) {
-        options.warnLog?.(`车次 ${trainId} 的站点 ${stop.stationId} 未在 stationsById 中找到`);
-        skip = true;
-        continue;
-      }
-      if (!Array.isArray(station.pos) || station.pos.length < 2
-        || !Number.isFinite(station.pos[0]) || !Number.isFinite(station.pos[1])) {
-        throw new Error(`车次 ${trainId} 的站点 ${stop.stationId} 坐标无效`);
-      }
-      stop.station = station.name;
-    }
     // 路线与停站已完整重建，不同时保留整张原始克隆和规范化结果；扩展字段的引用不改变。
     if (consumeOwnedInput) data[entryKey] = undefined;
-    if (skip) continue;
-    const rolloverMaxSpeedKmh = normalizedTrain.rolloverMaxSpeedKmh;
-    if (typeof rolloverMaxSpeedKmh !== 'number' || !Number.isFinite(rolloverMaxSpeedKmh) || rolloverMaxSpeedKmh <= 0) {
-      throw new Error(`车次 ${trainId} 缺少有效的跨午夜速度上限`);
+
+    if (serviceCalendar && activeOffsets && activeOriginDates) {
+      const group = candidatesByCanonicalId.get(trainId) ?? [];
+      group.push({ train: normalizedTrain, offsets: activeOffsets, originDates: activeOriginDates });
+      candidatesByCanonicalId.set(trainId, group);
+    } else {
+      trainsMap.set(trainId, normalizedTrain);
+      getTrainSearchNames(normalizedTrain.name, normalizedTrain.numberFull).forEach((name) => {
+        const trainIds = trainIdsByName.get(name) || [];
+        if (!trainIds.includes(trainId)) trainIds.push(trainId);
+        trainIdsByName.set(name, trainIds);
+      });
     }
+  }
 
-    let dayId = 0;
-    for (let i = 0; i < normalizedTrain.stops.length; i++) {
-      const stop = normalizedTrain.stops[i]!;
-      let arrive = stop.arrive;
-      let leave = stop.leave;
-
-      if (i > 0) {
-        const previousStop = normalizedTrain.stops[i - 1]!;
-        const p1 = stationsById.get(previousStop.stationId)!.pos;
-        const p2 = stationsById.get(stop.stationId)!.pos;
-        const dist = Math.sqrt(Math.pow(p1[0] - p2[0], 2) + Math.pow(p1[1] - p2[1], 2)) / 1000;
-        if (!Number.isFinite(dist)) throw new Error(`车次 ${trainId} 的停站间距离无效`);
-        try {
-          dayId = resolveArrivalDay({ currentDay: dayId, previousLeave: previousStop.leave,
-            arrivalClock: arrive, distanceKm: dist, maximumSpeedKmh: rolloverMaxSpeedKmh });
-        } catch (cause) {
-          throw new Error(`车次 ${trainId} 第 ${i + 1} 个停靠点的跨午夜时间计算无效`, { cause });
-        }
+  if (serviceCalendar) {
+    for (const [canonicalId, group] of candidatesByCanonicalId) {
+      group.sort((left, right) => (left.offsets[0] ?? 0) - (right.offsets[0] ?? 0));
+      const needsDisambiguation = group.length > 1;
+      for (const candidate of group) {
+        const instanceId = needsDisambiguation
+          ? `${canonicalId}@${candidate.originDates[0]!}`
+          : canonicalId;
+        candidate.train.id = instanceId;
+        trainsMap.set(instanceId, candidate.train);
+        getTrainSearchNames(candidate.train.name, candidate.train.numberFull).forEach((name) => {
+          const trainIds = trainIdsByName.get(name) || [];
+          if (!trainIds.includes(instanceId)) trainIds.push(instanceId);
+          trainIdsByName.set(name, trainIds);
+        });
       }
-      stop.arrive = arrive + dayId * MINUTES_PER_DAY;
-      if (arrive > leave) dayId += 1;
-      stop.leave = leave + dayId * MINUTES_PER_DAY;
     }
   }
 

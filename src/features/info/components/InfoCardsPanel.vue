@@ -73,6 +73,7 @@
         :clear-info="model.clearInfo"
         :train-name="model.info.trainName"
         :train-type-label="model.info.trainTypeLabel"
+        :service-summary="model.info.serviceSummary || ''"
         :schedule="model.info.schedule"
         :sumdist="model.info.sumdist"
         :duration-short="model.info.durationShort"
@@ -85,6 +86,19 @@
         :get-merged-timeline="model.getMergedTimeline"
         :show-ways="model.showWays"
         :show-station="model.showStation"
+      />
+      <InfoTrainChoicesCard
+        v-else-if="model.info.mode === 'train-choices'"
+        :can-go-info-back="model.canGoInfoBack"
+        :can-go-info-forward="model.canGoInfoForward"
+        :go-info-back="model.goInfoBack"
+        :go-info-forward="model.goInfoForward"
+        :clear-info="model.clearInfo"
+        :choices-info="model.info"
+        :mouse-at="model.mouseAt"
+        :train-table-mouse-enter-handler="model.trainTableMouseEnterHandler"
+        :train-table-mouse-leave-handler="model.trainTableMouseLeaveHandler"
+        :show-train="model.showTrain"
       />
       <InfoTableCard
         v-else-if="model.info.mode === 'table'"
@@ -151,6 +165,7 @@ import InfoRouteCard from './InfoRouteCard.vue';
 import InfoTableCard from './InfoTableCard.vue';
 import InfoTextCard from './InfoTextCard.vue';
 import InfoTrainCard from './InfoTrainCard.vue';
+import InfoTrainChoicesCard from './InfoTrainChoicesCard.vue';
 import InfoTransferCard from './InfoTransferCard.vue';
 import InfoWayCard from './InfoWayCard.vue';
 import {

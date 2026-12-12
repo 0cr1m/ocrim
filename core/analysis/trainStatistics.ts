@@ -150,7 +150,13 @@ export function analyzeTrainStatistics(trains: Iterable<TrainRecord>, options: T
     increase(network.levels, train.level);
     const groupIndex = train.highSpeed === 1 ? 1 : 0;
     const visited = new Set<string>();
+    const activeOffsets = train.serviceDayOffsets;
     for (const stop of train.stops) {
+      if (activeOffsets) {
+        const arriveDay = Math.floor(stop.arrive / 1440);
+        const leaveDay = Math.floor(stop.leave / 1440);
+        if (!activeOffsets.includes(arriveDay) && !activeOffsets.includes(leaveDay)) continue;
+      }
       if (visited.has(stop.stationId)) continue;
       visited.add(stop.stationId);
       countStation(stations, stop.stationId, stop.station);

@@ -140,8 +140,10 @@ export interface TrainStop {
 
 /** 车次记录。 */
 export interface TrainRecord {
-  /** 车次唯一 ID；所有关联逻辑使用此字段。 */
+  /** 运行时车次唯一 ID（单方案为 `network:name`，同日多套不同时刻表时为 `network:name@YYYY-MM-DD`）。 */
   id: string;
+  /** 规范车次 ID（`network:name`）；无冲突时与 `id` 相同。 */
+  canonicalId?: string;
   /** 主车次名，用于身份；完整展示名由可选 numberFull 提供。 */
   name: string;
   stops: TrainStop[];
@@ -159,6 +161,10 @@ export interface TrainRecord {
   /** 跨午夜时间标准化使用的合理速度上限。 */
   rolloverMaxSpeedKmh?: number;
   type?: string;
+  /** 多日时刻表中，该运行方案在当前加载日期实际生效的始发日偏移列表（0 表示当日始发，1 表示前一日始发且当日在途，按升序排列）。 */
+  serviceDayOffsets?: number[];
+  /** 与 `serviceDayOffsets` 一一对应的始发 ISO 日期（`YYYY-MM-DD`）。 */
+  serviceOriginDates?: string[];
 }
 
 /** 车次字典。 */

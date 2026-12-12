@@ -11,13 +11,21 @@ import {
   isValidIsoDate,
   isValidTrainScheduleEntryKey,
   prepareTrainServiceCalendar,
+  shiftIsoDate,
 } from '../core/codecs.ts';
+import { analyzeTrainStatistics } from '../core/analysis.ts';
 import {
   createCoreFromOsmData,
   getTrainByReference,
+  queryTrainsByStation,
+  queryTrainsByWayPoint,
   replaceTrainsAsync,
   type RawTrainScheduleMap,
 } from '../core/index.ts';
+import { CURRENT_RAIL_SYSTEM_PROFILE, isValidTrainReference } from '../core/rules.ts';
+import { buildUnifiedSearchSuggestions } from '../src/features/search/searchSuggestions.ts';
+import { buildTrainSearchResult } from '../src/features/search/searchUseCases.ts';
+import { createColorScheme } from '../src/map/styles/colorScheme.ts';
 import { getStationsWithPassenger } from '../preprocess/pipeline/data-process-2.ts';
 import { splitScheduleIntoRoutingLayers } from '../preprocess/pipeline/data-process-4.ts';
 import {
@@ -439,4 +447,331 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
 
   configValue = null;
   colorSchemeRuntime.disposeColorSchemeRuntime();
+});
+
+function buildThreeStationLinearOsm() {
+  return {
+    metadata: { dataFetchDate: '2026-10-14' },
+    ways: [
+      {
+        tags: { name: '测试一线', railway: 'rail', maxspeed: '200' },
+        neighbour: [],
+        oneway: 0,
+        endpos: [[0, 0], [1, 180]],
+        len: 10,
+        ways: [{ nodes: [129580000, 48520000, 100000, 0], tag: 'N' }],
+      },
+      {
+        tags: { name: '测试二线', railway: 'rail', maxspeed: '200' },
+        neighbour: [],
+        oneway: 0,
+        endpos: [[1, 0], [2, 180]],
+        len: 10,
+        ways: [{ nodes: [129680000, 48520000, 100000, 0], tag: 'N' }],
+      },
+    ],
+    stations: {
+      'CR:甲站': {
+        id: 'CR:甲站', name: '甲站', networkId: 'CR', cityName: '甲市',
+        pos: [12958000, 4852000] as [number, number], nodes: [0], display: 0,
+        display_all: 0, display_highspeed: 0, display_local: 0,
+      },
+      'CR:乙站': {
+        id: 'CR:乙站', name: '乙站', networkId: 'CR', cityName: '乙市',
+        pos: [12968000, 4852000] as [number, number], nodes: [1], display: 0,
+        display_all: 0, display_highspeed: 0, display_local: 0,
+      },
+      'CR:丙站': {
+        id: 'CR:丙站', name: '丙站', networkId: 'CR', cityName: '丙市',
+        pos: [12978000, 4852000] as [number, number], nodes: [2], display: 0,
+        display_all: 0, display_highspeed: 0, display_local: 0,
+      },
+    },
+  };
+}
+
+test('Plan B cross-day lookback filters station, way, statistics and traincount queries by active date', async () => {
+  assert.equal(shiftIsoDate('2026-10-14', -1), '2026-10-13');
+  assert.equal(shiftIsoDate('2026-03-01', -1), '2026-02-28');
+  assert.equal(shiftIsoDate('2024-03-01', -1), '2024-02-29');
+  assert.equal(shiftIsoDate('2026-01-01', -1), '2025-12-31');
+
+  const osm = buildCompactPublishedOsmData(buildThreeStationLinearOsm());
+  const raw: Record<string, unknown> = {
+    metadata: { trainScheduleDate: '2026-10-14' },
+    // 1-night overnight train departing 10-14 only: 甲 22:00 -> 乙 02:00(+1) -> 丙 06:00(+1)
+    'CR:Z10': {
+      id: 'CR:Z10',
+      name: 'Z10',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '22:00', leave: '22:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '02:00', leave: '02:10', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '06:00', leave: '06:00', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // 2-night overnight train departing 10-14 only: 甲 21:00 -> 乙 12:00(+1) -> 丙 05:00(+2)
+    'CR:Y20': {
+      id: 'CR:Y20',
+      name: 'Y20',
+      network: 'CR',
+      type: '25G',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '21:00', leave: '21:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '12:00', leave: '12:10', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '05:00', leave: '05:00', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // Same-day train departing 10-14 only: must NOT carry over to 10-15
+    'CR:D30': {
+      id: 'CR:D30',
+      name: 'D30',
+      network: 'CR',
+      type: 'CRH2A',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '09:00', leave: '09:00', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    // Daily identical overnight train across 10-14..10-16: stays single canonical record
+    'CR:Z99': {
+      id: 'CR:Z99',
+      name: 'Z99',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261014', '20261015', '20261016'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '23:00', leave: '23:00', cityName: '甲市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '05:30', leave: '05:30', cityName: '丙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 0], [2, 2]]], dists: [20] },
+    },
+  };
+
+  const packed = await buildValidatedPackedTrainSchedule(osm, raw);
+  const core = createCoreFromOsmData(osm);
+
+  // --- 2026-10-14 (始发日，无前一日开行数据) ---
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-14' });
+  assert.deepEqual([...core.trains!.trainsMap.keys()].sort(), ['CR:D30', 'CR:Y20', 'CR:Z10', 'CR:Z99']);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z10')?.serviceDayOffsets, [0]);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z10')?.serviceOriginDates, ['2026-10-14']);
+  // 10-14 仅 Day 0 生效：Z10 在甲站 22:00 始发命中，在乙/丙次日停站不命中
+  assert.deepEqual(queryTrainsByStation(core, [['CR:甲站']]).map((row) => row.trainId).sort(), ['CR:D30', 'CR:Y20', 'CR:Z10', 'CR:Z99']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站']]).map((row) => row.trainId), ['CR:D30']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:丙站']]).map((row) => row.trainId), []);
+  // 直达查询按上车站出发日过滤
+  assert.deepEqual(queryTrainsByStation(core, [['CR:甲站'], ['CR:丙站']]).map((row) => row.trainId).sort(), ['CR:Y20', 'CR:Z10', 'CR:Z99']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站'], ['CR:丙站']]).map((row) => row.trainId), []);
+  // 路段查询：way 0 上靠近甲站（~22:15 Day 0）命中 Z10，靠近乙站（~01:45 Day 1）不命中 Z10；way 1 全段为 Day 1 不命中
+  const way0NearA14 = queryTrainsByWayPoint(core, 0, [12959000, 4852000]);
+  assert.ok(way0NearA14.trains.some((item) => item.trainId === 'CR:Z10'));
+  const way0NearB14 = queryTrainsByWayPoint(core, 0, [12967000, 4852000]);
+  assert.ok(!way0NearB14.trains.some((item) => item.trainId === 'CR:Z10'));
+  const way1Mid14 = queryTrainsByWayPoint(core, 1, [12973000, 4852000]);
+  assert.ok(!way1Mid14.trains.some((item) => item.trainId === 'CR:Z10'));
+
+  // --- 2026-10-15 (次日：D30 停运，Z10/Y20 从 10-14 跨日带入，Z99 保持单一规范条目) ---
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-15' });
+  assert.deepEqual([...core.trains!.trainsMap.keys()].sort(), ['CR:Y20', 'CR:Z10', 'CR:Z99']);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z10')?.serviceDayOffsets, [1]);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z10')?.serviceOriginDates, ['2026-10-14']);
+  assert.deepEqual(getTrainByReference(core, 'CR:Y20')?.serviceDayOffsets, [1]);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z99')?.serviceDayOffsets, [0, 1]);
+  assert.deepEqual(getTrainByReference(core, 'CR:Z99')?.serviceOriginDates, ['2026-10-15', '2026-10-14']);
+  // 10-15 单站查询：甲站只有当日始发的 Z99；乙站有 Z10 & Y20；丙站有 Z10 & Z99（Y20 要到 10-16 才到丙站）
+  assert.deepEqual(queryTrainsByStation(core, [['CR:甲站']]).map((row) => row.trainId), ['CR:Z99']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站']]).map((row) => row.trainId).sort(), ['CR:Y20', 'CR:Z10']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:丙站']]).map((row) => row.trainId).sort(), ['CR:Z10', 'CR:Z99']);
+  // 10-15 直达查询：甲->丙仅 Z99；乙->丙有 Z10 & Y20（乙站均在 Day 1 离开）
+  assert.deepEqual(queryTrainsByStation(core, [['CR:甲站'], ['CR:丙站']]).map((row) => row.trainId), ['CR:Z99']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站'], ['CR:丙站']]).map((row) => row.trainId).sort(), ['CR:Y20', 'CR:Z10']);
+  // 10-15 路段查询：way 0 近甲站（Day 0）不含 Z10，近乙站（Day 1 ~01:45）含 Z10；way 1 中点含 Z10
+  const way0NearA15 = queryTrainsByWayPoint(core, 0, [12959000, 4852000]);
+  assert.ok(!way0NearA15.trains.some((item) => item.trainId === 'CR:Z10'));
+  const way0NearB15 = queryTrainsByWayPoint(core, 0, [12967000, 4852000]);
+  assert.ok(way0NearB15.trains.some((item) => item.trainId === 'CR:Z10'));
+  const way1Mid15 = queryTrainsByWayPoint(core, 1, [12973000, 4852000]);
+  assert.ok(way1Mid15.trains.some((item) => item.trainId === 'CR:Z10'));
+  // 10-15 统计：甲站仅 1 趟（Z99），乙站 2 趟（Z10/Y20），丙站 2 趟（Z10/Z99）
+  const stats15 = analyzeTrainStatistics(core.trains!.trainsMap.values());
+  assert.equal(stats15.stations.find((item) => item.stationId === 'CR:甲站')?.trainCount, 1);
+  assert.equal(stats15.stations.find((item) => item.stationId === 'CR:乙站')?.trainCount, 2);
+  assert.equal(stats15.stations.find((item) => item.stationId === 'CR:丙站')?.trainCount, 2);
+  // 10-15 搜索建议与车次详情：跨日承接车次携带始发日期提示，每日同图车次不冗余显示
+  const z10Suggestions = buildUnifiedSearchSuggestions({ core, query: 'Z10', types: ['train'] });
+  assert.equal(z10Suggestions.length, 1);
+  assert.match(z10Suggestions[0]!.description || '', /2026-10-14 始发/);
+  const stationSuggestions = buildUnifiedSearchSuggestions({ core, query: '甲站', types: ['station'] });
+  assert.match(stationSuggestions[0]!.description || '', /1 趟列车/);
+  const z10Detail = buildTrainSearchResult({
+    core,
+    trainReference: 'Z10',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(z10Detail.choicesPayload, undefined);
+  assert.match(z10Detail.infoPayload?.serviceSummary || '', /2026-10-14 始发/);
+  const z99Detail = buildTrainSearchResult({
+    core,
+    trainReference: 'Z99',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(z99Detail.choicesPayload, undefined);
+  assert.equal(z99Detail.infoPayload?.serviceSummary, undefined);
+
+  // --- 2026-10-16 (第三日：Z10 结束，2 晚车 Y20 仍以 offset [2] 带入丙站) ---
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-16' });
+  assert.deepEqual([...core.trains!.trainsMap.keys()].sort(), ['CR:Y20', 'CR:Z99']);
+  assert.deepEqual(getTrainByReference(core, 'CR:Y20')?.serviceDayOffsets, [2]);
+  assert.deepEqual(getTrainByReference(core, 'CR:Y20')?.serviceOriginDates, ['2026-10-14']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站']]).map((row) => row.trainId), []);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:丙站']]).map((row) => row.trainId).sort(), ['CR:Y20', 'CR:Z99']);
+});
+
+test('Plan B disambiguates split timetable-change instances and filters traincount legs by active date', async () => {
+  assert.equal(isValidTrainReference('CR:Z204@2026-10-14', CURRENT_RAIL_SYSTEM_PROFILE), true);
+  assert.equal(isValidTrainReference('CR:Z204@2026-02-30', CURRENT_RAIL_SYSTEM_PROFILE), false);
+  assert.equal(isValidTrainReference('CR:Z204@invalid', CURRENT_RAIL_SYSTEM_PROFILE), false);
+
+  const osm = buildCompactPublishedOsmData(buildThreeStationLinearOsm());
+  const raw: Record<string, unknown> = {
+    metadata: { trainScheduleDate: '2026-10-14' },
+    // 调图前（10-14 始发）：甲 20:00 -> 乙 22:00（纯 Day 0 跑 way 0）-> 丙 06:04(+1)（跨夜跑 way 1）
+    'CR:Z204': {
+      id: 'CR:Z204',
+      name: 'Z204',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '20:00', leave: '20:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '21:50', leave: '22:00', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '06:04', leave: '06:04', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // 调图后（10-15 起始发）：仅乙 22:30 -> 丙 06:36(+1)（跑 way 1）
+    'CR:Z204#2': {
+      id: 'CR:Z204',
+      name: 'Z204',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261015', '20261016'],
+      stops: [
+        { station: '乙站', stationId: 'CR:乙站', arrive: '22:30', leave: '22:30', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '06:36', leave: '06:36', cityName: '丙市' },
+      ],
+      route: {
+        paths: [[[1, 2], [1, 0], [2, 2]]],
+        dists: [10],
+      },
+    },
+  };
+
+  const packed = await buildValidatedPackedTrainSchedule(osm, raw);
+  const core = createCoreFromOsmData(osm);
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-15' });
+
+  // 10-15 同时存在两套不同时刻表，按始发日期拆分独立实例
+  assert.deepEqual(
+    core.trains!.trainIdsByName.get('Z204'),
+    ['CR:Z204@2026-10-15', 'CR:Z204@2026-10-14'],
+  );
+  assert.equal(getTrainByReference(core, 'Z204'), null);
+  const oct15 = getTrainByReference(core, 'CR:Z204@2026-10-15');
+  const oct14 = getTrainByReference(core, 'CR:Z204@2026-10-14');
+  assert.ok(oct15 && oct14);
+  assert.equal(oct15.canonicalId, 'CR:Z204');
+  assert.deepEqual(oct15.serviceDayOffsets, [0]);
+  assert.equal(oct14.canonicalId, 'CR:Z204');
+  assert.deepEqual(oct14.serviceDayOffsets, [1]);
+
+  // 站点查询精确落到各自生效的实例
+  assert.deepEqual(queryTrainsByStation(core, [['CR:甲站']]).map((row) => row.trainId), []);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站']]).map((row) => row.trainId), ['CR:Z204@2026-10-15']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:丙站']]).map((row) => row.trainId), ['CR:Z204@2026-10-14']);
+  assert.deepEqual(queryTrainsByStation(core, [['CR:乙站'], ['CR:丙站']]).map((row) => row.trainId), ['CR:Z204@2026-10-15']);
+
+  // 搜索建议列出两套并附带始发日期提示
+  const suggestions = buildUnifiedSearchSuggestions({ core, query: 'Z204', types: ['train'] });
+  assert.equal(suggestions.length, 2);
+  assert.deepEqual(suggestions.map((item) => item.trainId), ['CR:Z204@2026-10-15', 'CR:Z204@2026-10-14']);
+  assert.match(suggestions[0]!.description || '', /2026-10-15 始发/);
+  assert.match(suggestions[1]!.description || '', /2026-10-14 始发/);
+
+  // 直接搜索 Z204 / CR:Z204 返回候选选择卡片；点击具体实例 ID 返回对应时刻表详情
+  for (const ambiguousRef of ['Z204', 'CR:Z204']) {
+    const choiceResult = buildTrainSearchResult({
+      core,
+      trainReference: ambiguousRef,
+      trainTableFilter: {},
+      formatDuration: (m) => `${m}m`,
+      formatDurationCompact: (m) => `${m}m`,
+    });
+    assert.equal(choiceResult.errorText, undefined);
+    assert.equal(choiceResult.choicesPayload?.mode, 'train-choices');
+    assert.equal(choiceResult.choicesPayload?.activeDate, '2026-10-15');
+    assert.deepEqual(
+      choiceResult.choicesPayload?.choices.map((item) => ({
+        trainId: item.trainId,
+        originStation: item.originStation,
+        destinationStation: item.destinationStation,
+        stopCount: item.stopCount,
+      })),
+      [
+        { trainId: 'CR:Z204@2026-10-15', originStation: '乙站', destinationStation: '丙站', stopCount: 2 },
+        { trainId: 'CR:Z204@2026-10-14', originStation: '甲站', destinationStation: '丙站', stopCount: 3 },
+      ],
+    );
+  }
+
+  const exactResult = buildTrainSearchResult({
+    core,
+    trainReference: 'CR:Z204@2026-10-14',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(exactResult.choicesPayload, undefined);
+  assert.equal(exactResult.infoPayload?.trainId, 'CR:Z204@2026-10-14');
+  assert.equal(exactResult.infoPayload?.schedule.length, 3);
+  assert.match(exactResult.infoPayload?.serviceSummary || '', /2026-10-14 始发/);
+
+  // traincount 配色只计当日生效区间：10-15 上 way 0 无车（#1 的甲->乙在 10-14 完成），way 1 有车
+  const trainCountScheme = createColorScheme('traincount');
+  await trainCountScheme.init({
+    waysMap: core.rail.waysMap,
+    loadTrainData: async () => core.trains!.trainsMap,
+  });
+  assert.equal(trainCountScheme.getLineType(core.rail.waysMap.get(0)!), 'train_count_level_0');
+  assert.equal(trainCountScheme.getLineType(core.rail.waysMap.get(1)!), 'train_count_level_1');
 });

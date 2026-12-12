@@ -11,7 +11,13 @@ import type {
 import { analyzeStationTrainMovements, calculateTrainScheduleStats } from '../../../core/analysis.ts';
 import { getTrainServiceFilterKeys, matchesTrainServiceFilter } from '../../../core/rules.ts';
 
-import type { InfoRoutePayload, InfoTablePayload, InfoTrainPayload } from '../../presentation/infoTypes.ts';
+import type {
+  InfoRoutePayload,
+  InfoTablePayload,
+  InfoTrainChoicesPayload,
+  InfoTrainPayload,
+  TrainChoiceItem,
+} from '../../presentation/infoTypes.ts';
 
 import type { RouteDisplayModes } from '../../presentation/routeTypes.ts';
 
@@ -41,8 +47,50 @@ interface TrainInfoPayloadParams {
   routeResult: ShortestPathResult;
   routeModes: RouteDisplayModes;
   trainTypeLabel: string;
+  activeDate?: string;
   formatDuration: (minutes: number) => string;
   formatDurationCompact: (minutes: number) => string;
+}
+
+/**
+ * 功能：为跨日延续车次或同日多套不同时刻表车次生成始发日摘要文案。
+ * 副作用：无。
+ */
+export function formatTrainServiceSummary(
+  train: Pick<TrainRecord, 'id' | 'canonicalId' | 'serviceDayOffsets' | 'serviceOriginDates'>,
+  activeDate?: string,
+  alwaysIncludeOrigin = false,
+): string {
+  const originDates = train.serviceOriginDates;
+  const offsets = train.serviceDayOffsets;
+  if (!originDates?.length || !offsets?.length) return '';
+  const departsToday = offsets.includes(0);
+  const isDisambiguated = Boolean(train.canonicalId && train.id !== train.canonicalId);
+  if (!departsToday) {
+    const originText = originDates.join(' / ');
+    return activeDate ? `${originText} 始发（${activeDate} 在途/终到）` : `${originText} 始发（当日在途/终到）`;
+  }
+  if (isDisambiguated || alwaysIncludeOrigin) {
+    return `${originDates[0]!} 始发`;
+  }
+  return '';
+}
+
+/**
+ * 功能：构建同车次多套不同时刻表的选择卡片载荷。
+ * 副作用：无。
+ */
+export function buildTrainChoicesInfoPayload(params: {
+  query: string;
+  activeDate?: string;
+  choices: TrainChoiceItem[];
+}): InfoTrainChoicesPayload {
+  return {
+    mode: 'train-choices',
+    query: params.query,
+    ...(params.activeDate ? { activeDate: params.activeDate } : {}),
+    choices: params.choices,
+  };
 }
 
 const STATION_DIRECTION_FILTER_ORDER: StationDirectionKey[] = [
@@ -495,6 +543,8 @@ export function buildTrainInfoPayload(params: TrainInfoPayloadParams): InfoTrain
     showDirectionArrow: true,
   };
   if (train.type !== undefined) payload.trainModelType = train.type;
+  const serviceSummary = formatTrainServiceSummary(train, params.activeDate);
+  if (serviceSummary) payload.serviceSummary = serviceSummary;
   return payload;
 }
 

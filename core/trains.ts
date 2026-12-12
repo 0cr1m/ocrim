@@ -99,6 +99,35 @@ function reverseRunDirection(direction: 0 | 1): 0 | 1 {
   return direction === 0 ? 1 : 0;
 }
 
+function isTrainDayOffsetActive(train: Pick<TrainRecord, 'serviceDayOffsets'>, dayOffset: number): boolean {
+  const offsets = train.serviceDayOffsets;
+  if (!offsets) return true;
+  return offsets.includes(dayOffset);
+}
+
+function isTrainStopActiveOnDate(
+  train: Pick<TrainRecord, 'serviceDayOffsets'>,
+  stop: Pick<TrainRecord['stops'][number], 'arrive' | 'leave'>,
+): boolean {
+  const offsets = train.serviceDayOffsets;
+  if (!offsets) return true;
+  return offsets.includes(Math.floor(stop.arrive / MINUTES_PER_DAY))
+    || offsets.includes(Math.floor(stop.leave / MINUTES_PER_DAY));
+}
+
+function isTrainLegActiveOnDate(
+  train: Pick<TrainRecord, 'serviceDayOffsets'>,
+  startMinutes: number,
+  endMinutes: number,
+): boolean {
+  const offsets = train.serviceDayOffsets;
+  if (!offsets) return true;
+  if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes)) return true;
+  const startDay = Math.floor(startMinutes / MINUTES_PER_DAY);
+  const endDay = Math.floor(endMinutes / MINUTES_PER_DAY);
+  return offsets.some((day) => day >= startDay && day <= endDay);
+}
+
 /**
  * 功能：按唯一车次 ID 查询；展示名仅在只命中一条记录时允许解析。
  * 副作用：无。
@@ -173,6 +202,7 @@ export function queryTrainsByStation(core: TrainCoreRuntime, stations: string[][
       for (let i = 0; i < stops.length; i++) {
         const stop = stops[i]!;
         if (!stationGroup.includes(stop.stationId)) continue;
+        if (!isTrainStopActiveOnDate(train, stop)) continue;
         const firstStop = stops[0]!;
         const lastStop = stops[stops.length - 1]!;
         result.push({
@@ -199,6 +229,7 @@ export function queryTrainsByStation(core: TrainCoreRuntime, stations: string[][
       for (let fromStopIndex = 0; fromStopIndex < stops.length; fromStopIndex++) {
         const fromStop = stops[fromStopIndex]!;
         if (!fromStationGroup.includes(fromStop.stationId)) continue;
+        if (!isTrainDayOffsetActive(train, Math.floor(fromStop.leave / MINUTES_PER_DAY))) continue;
         for (let toStopIndex = fromStopIndex + 1; toStopIndex < stops.length; toStopIndex++) {
           const toStop = stops[toStopIndex]!;
           if (!toStationGroup.includes(toStop.stationId)) continue;
@@ -252,6 +283,7 @@ export function queryTrainsByStation(core: TrainCoreRuntime, stations: string[][
     for (let fromStopIndex = 0; fromStopIndex < stops.length; fromStopIndex++) {
       const fromStop = stops[fromStopIndex]!;
       if (!stations[0]!.includes(fromStop.stationId)) continue;
+      if (!isTrainDayOffsetActive(train, Math.floor(fromStop.leave / MINUTES_PER_DAY))) continue;
 
       for (let toStopIndex = fromStopIndex + 1; toStopIndex < stops.length; toStopIndex++) {
         const toStop = stops[toStopIndex]!;
@@ -645,33 +677,39 @@ export function queryTrainsByWayPoint(
     let neighbourPasses: WayTrainPasses | undefined;
 
     for (const [runIndex, path] of paths.entries()) {
-      const runSegment = getTrainRunSegment(core, routeCache, runIndex, path);
       const travelStart = Number(stops[runIndex]?.leave);
       const travelEnd = Number(stops[runIndex + 1]?.arrive);
+      if (!isTrainLegActiveOnDate(train, travelStart, travelEnd)) continue;
+      const runSegment = getTrainRunSegment(core, routeCache, runIndex, path);
 
       for (const segment of runSegment.segments) {
         const isSelected = segment.way === targetWay;
         const neighbour = isSelected || neighbours.size === 0 ? undefined : neighbours.get(segment.way);
         if (!isSelected && !neighbour) continue;
 
+        const direction = neighbour?.reversed ? reverseRunDirection(segment.rev) : segment.rev;
+        const projection = isSelected ? pointProjection : neighbour?.projection;
+        let computedPassTime: number | null = null;
+        if (projection && runSegment.totalLength > 0
+          && Number.isFinite(travelStart) && Number.isFinite(travelEnd) && travelStart < travelEnd) {
+          const segmentLength = segment.endLength - segment.startLength;
+          const alphaAlongDirection = segment.rev ? 1 - projection.alpha : projection.alpha;
+          const targetLength = segment.startLength + segmentLength * Math.min(Math.max(alphaAlongDirection, 0), 1);
+          const ratio = Math.min(Math.max(targetLength / runSegment.totalLength, 0), 1);
+          computedPassTime = Math.round(travelStart + (travelEnd - travelStart) * ratio);
+          if (!isTrainDayOffsetActive(train, Math.floor(computedPassTime / MINUTES_PER_DAY))) {
+            continue;
+          }
+        }
+
         const passes = isSelected
           ? (selectedPasses ??= { directions: new Set(), passTime: null, passDirection: null })
           : (neighbourPasses ??= { directions: new Set(), passTime: null, passDirection: null });
-        const direction = neighbour?.reversed ? reverseRunDirection(segment.rev) : segment.rev;
         passes.directions.add(direction);
 
-        const projection = isSelected ? pointProjection : neighbour?.projection;
-        if (!projection || runSegment.totalLength <= 0) continue;
-        if (!Number.isFinite(travelStart) || !Number.isFinite(travelEnd) || travelStart >= travelEnd) continue;
-
-        const segmentLength = segment.endLength - segment.startLength;
-        const alphaAlongDirection = segment.rev ? 1 - projection.alpha : projection.alpha;
-        const targetLength = segment.startLength + segmentLength * Math.min(Math.max(alphaAlongDirection, 0), 1);
-        const ratio = Math.min(Math.max(targetLength / runSegment.totalLength, 0), 1);
-        const passTime = Math.round(travelStart + (travelEnd - travelStart) * ratio);
-
-        if (passes.passTime !== null && passes.passTime <= passTime) continue;
-        passes.passTime = passTime;
+        if (computedPassTime === null) continue;
+        if (passes.passTime !== null && passes.passTime <= computedPassTime) continue;
+        passes.passTime = computedPassTime;
         passes.passDirection = direction;
       }
     }

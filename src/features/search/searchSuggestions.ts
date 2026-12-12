@@ -178,6 +178,16 @@ function buildStationSuggestionDescription(trainCount: number): string {
   return trainCount > 0 ? `${trainCount} 趟列车` : '';
 }
 
+function formatTrainSuggestionOriginHint(train: SearchTrainRecord, trainId: string): string {
+  const originDates = train.serviceOriginDates;
+  const offsets = train.serviceDayOffsets;
+  if (!originDates?.length || !offsets?.length) return '';
+  const isDisambiguated = Boolean(train.canonicalId && trainId !== train.canonicalId);
+  const departsToday = offsets.includes(0);
+  if (!isDisambiguated && departsToday) return '';
+  return `${originDates[0]!} 始发`;
+}
+
 /**
  * 功能：为当前数据集预计算车次别名、停站计数和车站/城市摘要。
  * 输入：已装配的 core；缺少列车或站点时相应索引为空。
@@ -189,16 +199,30 @@ function buildSearchSuggestionIndex(core: SearchSuggestionCore): SearchSuggestio
   const stationTrainCounts = new Map<string, number>();
   core.trains?.trainsMap?.forEach((train, trainId) => {
     const stops = Array.isArray(train?.stops) ? train.stops : [];
-    new Set(stops.map((stop) => String(stop.stationId || '').trim()).filter(Boolean))
-      .forEach((stationId) => {
-        stationTrainCounts.set(stationId, (stationTrainCounts.get(stationId) || 0) + 1);
-      });
+    const activeOffsets = train?.serviceDayOffsets;
+    const activeStationIds = new Set<string>();
+    for (const stop of stops) {
+      if (activeOffsets && typeof stop.arrive === 'number' && typeof stop.leave === 'number') {
+        const arriveDay = Math.floor(stop.arrive / 1440);
+        const leaveDay = Math.floor(stop.leave / 1440);
+        if (!activeOffsets.includes(arriveDay) && !activeOffsets.includes(leaveDay)) continue;
+      }
+      const stationId = String(stop.stationId || '').trim();
+      if (stationId) activeStationIds.add(stationId);
+    }
+    activeStationIds.forEach((stationId) => {
+      stationTrainCounts.set(stationId, (stationTrainCounts.get(stationId) || 0) + 1);
+    });
     if (!train || typeof train.name !== 'string') return;
     trains.push({
       trainId,
       value: getTrainDisplayName(train.name, train.numberFull),
       searchNames: getTrainSearchNames(train.name, train.numberFull),
-      description: [train.network, buildTrainSuggestionDescription(train)].filter(Boolean).join(' · '),
+      description: [
+        train.network,
+        buildTrainSuggestionDescription(train),
+        formatTrainSuggestionOriginHint(train, trainId),
+      ].filter(Boolean).join(' · '),
     });
   });
 

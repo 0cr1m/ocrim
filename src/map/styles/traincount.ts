@@ -194,6 +194,48 @@ function getDirectionalTrainCountMax(store: DirectionalTrainCountStore, wayId: n
   return Math.max(store.forward[wayId] || 0, store.backward[wayId] || 0);
 }
 
+function collectActiveDateRouteDirections(
+  train: TrainDataRecord,
+  routeReader: ReturnType<typeof prepareTrainRoutes>,
+  wayCount: number,
+  contextLabel: string,
+): Set<number> {
+  const route = train.route;
+  if (!route) return new Set<number>();
+  const offsets = 'serviceDayOffsets' in train ? train.serviceDayOffsets : undefined;
+  const stops = train.stops;
+  if (offsets && Array.isArray(stops) && stops.length >= 2 && Array.isArray(route.paths)) {
+    const lastLeave = Number(stops[stops.length - 1]?.leave);
+    const daySpan = Number.isFinite(lastLeave) ? Math.max(0, Math.floor(lastLeave / 1440)) : 0;
+    const coversAllDays = offsets.length > daySpan
+      && Array.from({ length: daySpan + 1 }, (_, day) => day).every((day) => offsets.includes(day));
+    if (!coversAllDays) {
+      const directions = new Set<number>();
+      for (let runIndex = 0; runIndex < route.paths.length; runIndex += 1) {
+        const start = Number(stops[runIndex]?.leave);
+        const end = Number(stops[runIndex + 1]?.arrive);
+        if (Number.isFinite(start) && Number.isFinite(end)) {
+          const startDay = Math.floor(start / 1440);
+          const endDay = Math.floor(end / 1440);
+          if (!offsets.some((day) => day >= startDay && day <= endDay)) continue;
+        }
+        const legPath = route.paths[runIndex];
+        if (!Array.isArray(legPath)) continue;
+        for (const item of legPath) {
+          if (!Array.isArray(item) || item.length < 2) continue;
+          const wayId = Number(item[0]);
+          const kind = Number(item[1]);
+          if ((kind === 0 || kind === 1) && wayId >= 0 && wayId < wayCount) {
+            directions.add(wayId * 2 + kind);
+          }
+        }
+      }
+      return directions;
+    }
+  }
+  return collectTrainRouteDirections(route, routeReader, wayCount, contextLabel);
+}
+
 /**
  * 功能：根据 `waysMap` 与列车数据构建共享的按方向计数缓存，供多个车次密度配色方案复用。
  * 副作用：无。
@@ -220,10 +262,8 @@ function buildSharedTrainCountStats(waysMap: WaysMap, trainData: TrainDataSource
   for (const [_trainId, train] of getTrainDataEntries(trainData)) {
     if (typeof train.name !== 'string' || typeof train.network !== 'string') continue;
     const service = classifyTrainService(train.name, { ...train, network: train.network }, CURRENT_RAIL_SYSTEM_PROFILE);
-    // 直接读取字典/packed 路径得到去重方向；不展开整份路径。
-    const visitedDirections = train.route
-      ? collectTrainRouteDirections(train.route, routeReader, wayCount, `车次 ${_trainId}`)
-      : new Set<number>();
+    // 多日跨夜拆分车次仅统计当前日期实际运行区段，其余沿用字典/packed 路径快路径。
+    const visitedDirections = collectActiveDateRouteDirections(train, routeReader, wayCount, `车次 ${_trainId}`);
 
     visitedDirections.forEach((directionKey) => {
       const wayId = Math.floor(directionKey / 2);

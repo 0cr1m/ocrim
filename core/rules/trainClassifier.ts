@@ -135,8 +135,14 @@ export function isValidTrainServiceName(
   return new RegExp(profile.trainServices.codePattern).test(trainName);
 }
 
+function isValidInstanceDateSuffix(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
+}
+
 /**
- * 功能：校验车次展示名或由 network/name 组成的内部唯一引用。
+ * 功能：校验车次展示名或由 network/name（及可选 `@YYYY-MM-DD` 始发日实例后缀）组成的内部唯一引用。
  * 边界：只接受当前服务目录中声明的网络，不接受旧式展示前缀。
  * 副作用：无。
  */
@@ -148,7 +154,12 @@ export function isValidTrainReference(
   const separatorIndex = reference.indexOf(':');
   if (separatorIndex <= 0) return false;
   const network = reference.slice(0, separatorIndex);
-  const name = reference.slice(separatorIndex + 1);
+  const rest = reference.slice(separatorIndex + 1);
+  const atIndex = rest.indexOf('@');
+  const name = atIndex >= 0 ? rest.slice(0, atIndex) : rest;
+  if (atIndex >= 0 && !isValidInstanceDateSuffix(rest.slice(atIndex + 1))) {
+    return false;
+  }
   const networkIds = new Set([
     profile.trainServices.defaultNetwork.network,
     ...profile.trainServices.networks.map((rule) => rule.network),

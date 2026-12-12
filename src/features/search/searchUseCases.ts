@@ -19,8 +19,11 @@ import {
 
 import {
   buildRouteInfoPayload, annotateStationTrainDirections, buildStationTrainTableMap,
-  buildStationTableInfoPayload, buildTrainInfoPayload, resolveTrainStopNodeGroups,
+  buildStationTableInfoPayload, buildTrainChoicesInfoPayload, buildTrainInfoPayload,
+  formatTrainServiceSummary, resolveTrainStopNodeGroups,
 } from './search.viewmodels.ts';
+import { getTrainDisplayName } from '../../../core/rules.ts';
+import type { TrainChoiceItem } from '../../presentation/infoTypes.ts';
 
 import { resolveStationQueryGroups } from '../../presentation/stationQuery.ts';
 
@@ -291,22 +294,39 @@ function resolveTrainRouteResult(params: {
 }
 
 /**
- * 功能：构建车次详情页纯数据及其地图高亮数据。
+ * 功能：解析车次引用对应的所有候选运行实例（精确 ID 优先，其次按别名和规范 ID 匹配）。
+ * 副作用：无。
+ */
+export function resolveTrainReferenceCandidates(core: CoreRuntime, trainReference: string): TrainRecord[] {
+  const trains = core.trains;
+  if (!trains) return [];
+
+  const exact = trains.trainsMap.get(trainReference);
+  if (exact) return [exact];
+
+  const idsByName = trains.trainIdsByName.get(trainReference);
+  if (idsByName?.length) {
+    return idsByName
+      .map((id) => trains.trainsMap.get(id))
+      .filter((item): item is TrainRecord => Boolean(item));
+  }
+
+  if (trainReference.includes(':')) {
+    const byCanonical: TrainRecord[] = [];
+    for (const train of trains.trainsMap.values()) {
+      if ((train.canonicalId ?? train.id) === trainReference) {
+        byCanonical.push(train);
+      }
+    }
+    return byCanonical;
+  }
+
+  return [];
+}
+
+/**
+ * 功能：构建车次详情页纯数据及其地图高亮数据；当同一车次在当前日期存在多套不同时刻表时返回候选列表。
  * 副作用：车次没有发布路径时可能首次创建并缓存 route 邻接表。
- * @param {{
- *   core: import('../../../core/index.ts').CoreRuntime,
- *   trainReference: string,
- *   trainTableFilter: Record<string, { label?: string }>,
- *   formatDuration: (minutes: number) => string,
- *   formatDurationCompact: (minutes: number) => string,
- * }} params
- * @returns {{
- *   errorText?: string,
- *   train?: import('../../../core/index.ts').TrainRecord,
- *   infoPayload?: ReturnType<typeof buildTrainInfoPayload>,
- *   pathSelection?: ReturnType<typeof buildDisplayPathSelection>,
- *   highlightedTrainId?: string,
- * }}
  */
 export function buildTrainSearchResult(params: {
   core: CoreRuntime;
@@ -322,15 +342,52 @@ export function buildTrainSearchResult(params: {
     formatDuration,
     formatDurationCompact,
   } = params;
-  const train = getTrainByReference(core, trainReference);
-  if (!train) {
+  const activeDate = core.trains?.activeDate;
+  const candidates = resolveTrainReferenceCandidates(core, trainReference);
+  if (candidates.length === 0) {
     return {
       errorText: '未找到车次 ' + trainReference,
     };
   }
+  if (candidates.length > 1) {
+    const choices: TrainChoiceItem[] = candidates.map((candidate) => {
+      const stops = candidate.stops;
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const departTime = first?.leave ?? 0;
+      const arriveTime = last?.arrive ?? departTime;
+      const durationMinutes = Math.max(0, arriveTime - departTime);
+      const trainTypeLabel = getTrainServiceLabel(
+        { ...candidate, filterKeys: [...(candidate.filterKeys || [])] },
+        trainTableFilter,
+      );
+      return {
+        trainId: candidate.id,
+        trainName: getTrainDisplayName(candidate.name, candidate.numberFull),
+        trainTypeLabel,
+        ...(candidate.type !== undefined ? { trainModelType: candidate.type } : {}),
+        network: candidate.network,
+        originStation: first?.station || '',
+        destinationStation: last?.station || '',
+        departTime,
+        arriveTime,
+        stopCount: stops.length,
+        durationShort: formatDurationCompact(durationMinutes),
+        serviceSummary: formatTrainServiceSummary(candidate, activeDate, true) || `${candidate.network} 时刻表`,
+      };
+    });
+    return {
+      choicesPayload: buildTrainChoicesInfoPayload({
+        query: trainReference,
+        ...(activeDate ? { activeDate } : {}),
+        choices,
+      }),
+    };
+  }
 
+  const train = candidates[0]!;
   const trainTypeLabel = getTrainServiceLabel({ ...train, filterKeys: [...(train.filterKeys || [])] }, trainTableFilter);
-  const routeResolution = resolveTrainRouteResult({ core, train, trainReference });
+  const routeResolution = resolveTrainRouteResult({ core, train, trainReference: train.id });
   if (!routeResolution.routeResult) {
     return {
       errorText: routeResolution.errorText || `未找到车次路径 ${trainReference}`,
@@ -343,6 +400,7 @@ export function buildTrainSearchResult(params: {
     routeResult: routeResolution.routeResult,
     routeModes,
     trainTypeLabel,
+    ...(activeDate ? { activeDate } : {}),
     formatDuration,
     formatDurationCompact,
   });

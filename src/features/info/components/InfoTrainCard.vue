@@ -43,8 +43,9 @@
         <button type="button" :class="{ active: routeDetailLevel === 2 }" @click="setRouteDetailLevel(2)">Ⅲ</button>
       </div>
     </div>
-    <div class="train-metrics" style="margin-bottom: 0;" v-if="trainModelType">
-      <span class="metric-badge">{{ trainModelType }}</span>
+    <div class="train-metrics" style="margin-bottom: 0;" v-if="trainModelType || serviceSummary">
+      <span v-if="serviceSummary" class="metric-badge train-service-date-badge">{{ serviceSummary }}</span>
+      <span v-if="trainModelType" class="metric-badge">{{ trainModelType }}</span>
     </div>
     <!-- TEMP_RAILGO_GEOMETRY：临时对照指标；距离采用地面球面距离。 -->
     <div v-if="temporaryRailgoComparison" class="temporary-railgo-comparison" title="100 米等距采样；P95 取双向较大值，覆盖率取双向较小值。红色标出最大偏离处。">
@@ -87,6 +88,7 @@ interface InfoTrainCardProps {
   routeDetailLevel: number;
   setRouteDetailLevel: (_level: 0 | 1 | 2) => void;
   trainModelType?: string;
+  serviceSummary?: string;
   temporaryRailgoComparison?: TemporaryRailgoComparison | null;
   rehighlightCurrentRoute: () => void;
   getMergedTimeline: () => MergedTimelineItem[];
@@ -99,6 +101,7 @@ const props = withDefaults(defineProps<InfoTrainCardProps>(), {
   durationShort: '',
   duration: '',
   trainModelType: '',
+  serviceSummary: '',
   temporaryRailgoComparison: null,
 });
 
@@ -111,6 +114,12 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 </script>
 
 <style scoped>
+.train-service-date-badge {
+  background: #e0f2fe;
+  color: #0369a1;
+  font-weight: 700;
+}
+
 /* TEMP_RAILGO_GEOMETRY：随临时对照功能整体移除。 */
 .temporary-railgo-comparison { display: grid; gap: 3px; margin: 8px 0; padding: 8px 10px; border-left: 3px solid #e11d48; background: rgb(225 29 72 / 6%); font-size: 12px; line-height: 1.6; }
 </style>

@@ -15,7 +15,7 @@ export function hasDisplayableInfoContent(infoPayload: AppInfoPayload, loadingTe
   if (mode === 'text') {
     return infoPayload.text.trim().length > 0 && infoPayload.text !== loadingText;
   }
-  return ['rail', 'way', 'route', 'train', 'table', 'transfer'].includes(mode);
+  return ['rail', 'way', 'route', 'train', 'train-choices', 'table', 'transfer'].includes(mode);
 }
 
 /**

@@ -69,7 +69,7 @@
 | `src/features/layer-controls/components/LayerControlsPanel.vue` | 图层与日期控制显式 props（面板状态、图层开关、颜色方案、可用开行日期与动作回调） | 图层、定位、列车与日期快捷按钮及图层/日历选择面板渲染结果 | 注册/注销文档 pointerdown 与 Escape 监听，通过回调关闭面板或触发按日重载 |
 | `src/features/layer-controls/components/MapLegendPanel.vue` | `visible`、`title` 与 `entries` | 地图图例渲染结果 | 无 |
 | `src/features/search/components/SearchOverlayPanel.vue` | 搜索/换乘显式表单 props 与动作回调 | 搜索入口与展开查询面板渲染结果 | 无（展示层，动作通过回调上抛） |
-| `src/features/info/components/InfoCardsPanel.vue` | `info` 数据、导航状态与显式交互回调（高亮、排序、层级切换） | 信息卡片渲染结果（rail/way/route/train/table/transfer） | 无（展示层，动作通过回调上抛） |
+| `src/features/info/components/InfoCardsPanel.vue` | `info` 数据、导航状态与显式交互回调（高亮、排序、层级切换） | 信息卡片渲染结果（rail/way/route/train/train-choices/table/transfer） | 无（展示层，动作通过回调上抛） |
 | `src/shared/formatters.ts` | 时间/时长/角度数值 | 格式化字符串、支持跨天的区间耗时分钟数 | 无（纯函数） |
 | `src/features/search/search.viewmodels.ts` | 站点查询表、车次记录、筛选条件与排序选项（到达、出发、区间耗时） | 搜索域展示模型（table/train） | 无（纯函数） |
 | `src/features/search/stationSearchInput.ts` | 车次/站点输入与有序队列 | 查询意图、确认队列与末尾草稿 | 无（纯函数） |

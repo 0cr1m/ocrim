@@ -153,10 +153,18 @@
               <div class="showstation-card-code">
                 <a href="#" @click.prevent="showTrain(train.trainId, true)"><TrainNameText :name="train.trainName" /></a>
                 <div
-                  v-if="getStationTrainModelLabel(train)"
+                  v-if="getStationTrainModelLabel(train) || getCarryOverOriginLabel(train)"
                   class="showstation-card-code-meta"
                 >
                   <span
+                    v-if="getCarryOverOriginLabel(train)"
+                    class="showstation-card-origin-date-badge"
+                    :title="`${train.train.serviceOriginDates?.[0]} 始发`"
+                  >
+                    {{ getCarryOverOriginLabel(train) }}
+                  </span>
+                  <span
+                    v-if="getStationTrainModelLabel(train)"
                     class="showstation-card-model-inline"
                     :title="getStationTrainModelLabel(train)"
                   >
@@ -359,6 +367,13 @@ const directionLabels: Record<StationDirectionFilterKey, string> = {
 };
 const getDirectionLabel = (key: StationDirectionFilterKey): string => directionLabels[key];
 
+const getCarryOverOriginLabel = (row: StationTableRow): string => {
+  const offsets = row.train?.serviceDayOffsets;
+  const originDate = row.train?.serviceOriginDates?.[0];
+  if (!offsets?.length || offsets.includes(0) || !originDate) return '';
+  return `${originDate.slice(5)}始发`;
+};
+
 const stationQueryCityLines = computed(() => getStationQueryCityLines(props.tableInfo));
 const visibleStationFilterGroups = computed(() => (
   getVisibleStationFilterGroups(props.tableInfo, stationQueryCityLines.value)
@@ -429,3 +444,16 @@ onBeforeUnmount(() => {
 });
 
 </script>
+
+<style scoped>
+.showstation-card-origin-date-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+</style>

@@ -91,6 +91,7 @@ export interface InfoTrainPayload {
   trainName: string;
   trainTypeLabel: string;
   trainModelType?: string;
+  serviceSummary?: string;
   schedule: TrainScheduleDisplayStop[];
   sumdist: string;
   duration: string;
@@ -100,6 +101,30 @@ export interface InfoTrainPayload {
   routePaths: readonly (readonly RoutePathItem[])[];
   stopsList: string[];
   showDirectionArrow: boolean;
+}
+
+/** 同车次存在多套不同时刻表时的候选项。 */
+export interface TrainChoiceItem {
+  trainId: string;
+  trainName: string;
+  trainTypeLabel: string;
+  trainModelType?: string;
+  network: string;
+  originStation: string;
+  destinationStation: string;
+  departTime: number;
+  arriveTime: number;
+  stopCount: number;
+  durationShort: string;
+  serviceSummary: string;
+}
+
+/** 详情面板多时刻表选择模式。 */
+export interface InfoTrainChoicesPayload {
+  mode: 'train-choices';
+  query: string;
+  activeDate?: string;
+  choices: TrainChoiceItem[];
 }
 
 /** 详情面板车站表格模式。 */
@@ -136,5 +161,6 @@ export type AppInfoPayload =
   | InfoWayPayload
   | InfoRoutePayload
   | InfoTrainPayload
+  | InfoTrainChoicesPayload
   | InfoTablePayload
   | InfoTransferPayload;

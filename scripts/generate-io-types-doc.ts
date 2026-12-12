@@ -280,7 +280,7 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'features/info/components/InfoCardsPanel.vue',
     input: '`info` 数据、导航状态与显式交互回调（高亮、排序、层级切换）',
-    output: '信息卡片渲染结果（rail/way/route/train/table/transfer）',
+    output: '信息卡片渲染结果（rail/way/route/train/train-choices/table/transfer）',
     sideEffects: '无（展示层，动作通过回调上抛）',
   },
   {

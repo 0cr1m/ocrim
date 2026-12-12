@@ -71,6 +71,7 @@ interface InfoRuntimeView {
 interface SearchTrainLayerRuntime {
   isVisible?: () => boolean;
   setHighlightedTrain: (trainId: string) => void;
+  clearHighlightedTrain?: () => void;
   refreshCurrentFrame: () => void;
 }
 
@@ -453,6 +454,15 @@ export function useSearchActions(params: SearchActionsParams) {
       formatDuration,
       formatDurationCompact,
     });
+    if (result.choicesPayload) {
+      mapRuntime.resetHighlight();
+      if (trainLayer?.isVisible?.()) {
+        trainLayer.clearHighlightedTrain?.();
+        trainLayer.refreshCurrentFrame();
+      }
+      setInfo(result.choicesPayload);
+      return { status: 'success' };
+    }
     if (result.errorText || !result.infoPayload || !result.pathSelection || !result.train) {
       const errorText = result.errorText || ('未找到车次 ' + trainReference);
       debugLog(errorText);

@@ -59,7 +59,7 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 | --- | --- |
 | `createCoreFromOsmData(data)` | 创建实例；非法数据抛出错误 |
 | `createCoreFromOsmBytes(bytes, assetPath)` | 从已解压的发布字节创建实例，避免中间对象重复复制 |
-| `replaceTrainsAsync(core, scheduleOrNull, { date?, yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；多日时刻表按 `date`（默认 `serviceCalendar.defaultDate`）筛选当日开行车次并在视图暴露 `activeDate`/`availableDates`；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
+| `replaceTrainsAsync(core, scheduleOrNull, { date?, yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；多日时刻表按 `date`（默认 `serviceCalendar.defaultDate`）回溯加载当日始发及前日跨夜在途车次实例，并在 `TrainRecord` 附带 `canonicalId`、`serviceDayOffsets` 与 `serviceOriginDates`（同车次在当日存在多套不同时刻表时按 `network:name@YYYY-MM-DD` 拆分独立实例），在视图暴露 `activeDate`/`availableDates`；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
 | `getTrainByReference(core, reference)` | 唯一 ID 优先；名称歧义或不存在返回 `null` |
 | `queryTrainsByStation(core, groups)` | 查询按顺序经过各站点组的车次；无匹配返回空数组 |
 | `queryTrainsByWayPoint(core, wayId, coordinate, { includeNeighbours? }?)` | 返回 `{ pointProjection, trains }`。坐标可为 `null`。启用合并且有并行轨道时，同时返回以当前路段为方向基准的 `trainsWithNeighbours`。 |
@@ -121,7 +121,7 @@ const service = classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTE
 | `getTrainServiceFilterKeys(train)` | 读取或补全车次标准化筛选键列表 |
 | `matchesTrainServiceFilter(train, filterMap)` | 判断车次是否通过当前筛选器（未声明维度不限制） |
 | `isValidTrainServiceName(name, profile)` | 按 `profile.trainServices.codePattern` 校验车次展示名 |
-| `isValidTrainReference(reference, profile)` | 校验车次展示名或 `network:name` 唯一引用 |
+| `isValidTrainReference(reference, profile)` | 校验车次展示名、`network:name` 唯一引用或 `network:name@YYYY-MM-DD` 多日实例引用 |
 | `createStationId(networkId, name)` | 生成 `networkId:name` 唯一站点 ID；空参数抛错 |
 | `normalizeStationIdentity(station)` | 校验并标准化站点记录的 `id` 与 `name` |
 | `resolveStationReferences(stationsById, reference)` | 按唯一 ID 或展示名解析全部匹配站点（允许同名多站） |
@@ -161,6 +161,7 @@ const service = classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTE
 | `encodeTrainRouteSegmentDictionary(packedRoot)` | 将 `id-kind-v1` 时刻表压缩为共享 `[packedPath, dist]` 的站间字典 |
 | `TRAIN_SERVICE_CALENDAR_ENCODING` | 多日开行日期位图字典协议常量（`'date-bitmap-dictionary-v1'`） |
 | `isValidIsoDate(value)` | 校验 `YYYY-MM-DD` 公历日期字符串 |
+| `shiftIsoDate(isoDate, deltaDays)` | 按 UTC 口径对合法 ISO 日期增减整数天 |
 | `isValidTrainScheduleEntryKey(entryKey, canonicalId)` | 校验时刻表字典键是否等于规范车次 ID 或合法变体键（`canonicalId#N`） |
 | `encodeTrainServiceCalendar(trainSchedule, options?)` | 将车次 `rundays`/`serviceWeekdays` 编码为紧凑 `serviceCalendar` 与 `serviceDays` 索引，校验同车次多变体日期不重叠 |
 | `prepareTrainServiceCalendar(dataRoot)` | 一次校验并解析 `serviceCalendar`，返回只读日历描述或 `null` |

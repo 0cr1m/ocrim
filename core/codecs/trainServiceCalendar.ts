@@ -33,6 +33,17 @@ export function isValidIsoDate(value: unknown): value is string {
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
 }
 
+/** 按 UTC 口径对合法 ISO 日期增减整数天，返回新 YYYY-MM-DD 字符串。 */
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  if (!isValidIsoDate(isoDate) || !Number.isSafeInteger(deltaDays)) {
+    throw new Error(`无效日期偏移参数: ${isoDate}, ${String(deltaDays)}`);
+  }
+  const year = Number(isoDate.slice(0, 4));
+  const month = Number(isoDate.slice(5, 7));
+  const day = Number(isoDate.slice(8, 10));
+  return new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, 10);
+}
+
 /** 接受规范车次 ID 或带正整数变体后缀的字典键（如 CR:G13#2）。 */
 export function isValidTrainScheduleEntryKey(entryKey: string, trainId: string): boolean {
   if (entryKey === trainId) return true;
