@@ -2,6 +2,7 @@ import { createRouteRuntime } from './route.ts';
 import type { RouteCore } from './route.ts';
 import type { RouteConnectivity } from './route-connectivity.ts';
 import type { TrainRoutePositionCache, WayGeometryCacheEntry } from './trains.ts';
+import type { TransferScheduleCalendar } from './transfer/calendar.ts';
 import type {
   Coord2D,
   MWay,
@@ -29,6 +30,7 @@ export interface TrainsCore {
   stationPinyinByName?: StationPinyinByNameMap;
   activeDate?: string;
   availableDates?: string[];
+  transferCalendar?: TransferScheduleCalendar;
 }
 
 interface CoreCaches {

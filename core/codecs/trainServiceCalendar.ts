@@ -44,6 +44,19 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, 10);
 }
 
+/** 按 UTC 口径计算两个合法 ISO 日期的天数差（`targetIsoDate - baseIsoDate`）。 */
+export function diffIsoDays(targetIsoDate: string, baseIsoDate: string): number {
+  if (!isValidIsoDate(targetIsoDate) || !isValidIsoDate(baseIsoDate)) {
+    throw new Error(`无效日期差参数: ${targetIsoDate}, ${baseIsoDate}`);
+  }
+  const toUtcDays = (iso: string): number => Date.UTC(
+    Number(iso.slice(0, 4)),
+    Number(iso.slice(5, 7)) - 1,
+    Number(iso.slice(8, 10)),
+  ) / 86_400_000;
+  return Math.round(toUtcDays(targetIsoDate) - toUtcDays(baseIsoDate));
+}
+
 /** 接受规范车次 ID 或带正整数变体后缀的字典键（如 CR:G13#2）。 */
 export function isValidTrainScheduleEntryKey(entryKey: string, trainId: string): boolean {
   if (entryKey === trainId) return true;

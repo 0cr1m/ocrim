@@ -1,6 +1,7 @@
 import { getTrainDisplayName } from '../rules/trainIdentity.ts';
 /** 换乘查询的车次模板、站点反查与同城静态边构建；单次搜索状态由调用方管理。 */
 import { matchesTrainServiceFilter } from '../rules/trainClassifier.ts';
+import { findNextActiveDayOffset, findPrevActiveDayOffset } from './calendar.ts';
 
 import type { TrainFilterMap, TrainRecord } from '../types.ts';
 
@@ -163,12 +164,19 @@ export function createTransferContext(
   if (trainSource.stationsById) {
     context.stationsById = trainSource.stationsById;
   }
+  if (trainSource.transferCalendar) {
+    context.transferCalendar = trainSource.transferCalendar;
+  }
 
   context.stationsById?.forEach((_station, stationId: string) => {
     ensureStationId(context, stationId);
   });
 
-  for (const [trainId, train] of context.trainsMap) {
+  const sourceEntries: Iterable<{ trainId: string; train: TrainRecord; serviceDayPatternIndex?: number }> = trainSource.transferCalendar
+    ? trainSource.transferCalendar.templates
+    : Array.from(context.trainsMap, ([trainId, train]) => ({ trainId, train }));
+
+  for (const { trainId, train, serviceDayPatternIndex } of sourceEntries) {
     if (!matchesTrainServiceFilter(train, trainLevel)) continue;
 
     const stops = Array.isArray(train?.stops) ? train.stops : [];
@@ -182,14 +190,16 @@ export function createTransferContext(
     }
 
     const templateIndex = context.trainTemplates.length;
+    const trainName = getTrainDisplayName(train.name, train.numberFull);
     const template = {
       train,
       trainId,
-      trainName: getTrainDisplayName(train.name, train.numberFull),
+      trainName,
       stops,
       stopStationIds,
       distancePrefix,
       templateIndex,
+      ...(serviceDayPatternIndex !== undefined ? { serviceDayPatternIndex } : {}),
     };
     context.trainTemplates.push(template);
     context.maxTrainDuration = Math.max(
@@ -206,7 +216,7 @@ export function createTransferContext(
       context.stationTrainsById[stationId].push({
         train,
         trainId,
-        trainName: getTrainDisplayName(train.name, train.numberFull),
+        trainName,
         arrive: stops[i]!.arrive,
         leave: stops[i]!.leave,
         stationId: i,
@@ -214,6 +224,7 @@ export function createTransferContext(
         stopStationIds,
         distancePrefix,
         templateIndex,
+        ...(serviceDayPatternIndex !== undefined ? { serviceDayPatternIndex } : {}),
       });
     }
   }
@@ -253,4 +264,36 @@ export function hasTransferPath(context: TransferContext, fromStationIds: readon
     }
   }
   return fromStationIds.some((stationId) => Boolean(canReachTarget[stationId]));
+}
+
+/**
+ * 功能：查找车次模板在 `>= minDayOffset` 条件下的最早实际开行始发日偏移；单日重复模式直接返回 `minDayOffset`。
+ * 副作用：无。
+ */
+export function resolveNextActiveDayOffset(
+  context: TransferContext,
+  templateIndex: number,
+  minDayOffset: number,
+): number | null {
+  const calendar = context.transferCalendar;
+  if (!calendar) return minDayOffset;
+  const patternIndex = context.trainTemplates[templateIndex]?.serviceDayPatternIndex;
+  if (patternIndex === undefined || patternIndex < 0) return minDayOffset;
+  return findNextActiveDayOffset(calendar, patternIndex, minDayOffset);
+}
+
+/**
+ * 功能：查找车次模板在 `<= maxDayOffset` 条件下的最晚实际开行始发日偏移；单日重复模式直接返回 `maxDayOffset`。
+ * 副作用：无。
+ */
+export function resolvePrevActiveDayOffset(
+  context: TransferContext,
+  templateIndex: number,
+  maxDayOffset: number,
+): number | null {
+  const calendar = context.transferCalendar;
+  if (!calendar) return maxDayOffset;
+  const patternIndex = context.trainTemplates[templateIndex]?.serviceDayPatternIndex;
+  if (patternIndex === undefined || patternIndex < 0) return maxDayOffset;
+  return findPrevActiveDayOffset(calendar, patternIndex, maxDayOffset);
 }

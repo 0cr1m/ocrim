@@ -1,7 +1,12 @@
 import { getTrainDisplayName } from '../rules/trainIdentity.ts';
-/** 每日重复时刻表的正向 FVT、反向 LVT 和全天最早到达时间窗口。 */
+/** 多日日历（及旧单日重复）时刻表的正向 FVT、反向 LVT 和全天最早到达时间窗口。 */
 import FastPriorityQueue from 'fastpriorityqueue';
-import { createTransferContext, hasTransferPath } from './indexes.ts';
+import {
+  createTransferContext,
+  hasTransferPath,
+  resolveNextActiveDayOffset,
+  resolvePrevActiveDayOffset,
+} from './indexes.ts';
 import { finishSteps } from '../internal/cooperative.ts';
 import type { TransferContext, TransferTrainSource, TransferCalcOptions, StationInput } from './models.ts';
 import type { TrainFilterMap, MinimalTransferTimeRange, TransferTimeJourneyLeg } from '../types.ts';
@@ -75,7 +80,9 @@ function* firstVisitSteps(context: TransferContext, sources: number[], start: nu
       if (++work % 2048 === 0) yield;
     }
     for (const train of context.stationTrainsById[current.station] ?? []) {
-      const offset = Math.ceil((current.time - train.leave) / DAY) * DAY;
+      const activeDay = resolveNextActiveDayOffset(context, train.templateIndex, Math.ceil((current.time - train.leave) / DAY));
+      if (activeDay === null) continue;
+      const offset = activeDay * DAY;
       const instances = boarded[train.templateIndex] ??= new Map<number, number>();
       const scannedFrom = instances.get(offset) ?? train.stops.length;
       if (train.stationId >= scannedFrom) continue;
@@ -146,7 +153,9 @@ function* fewestRidesJourneySteps(context: TransferContext, sources: number[], t
     for (const train of context.stationTrainsById[current.station] ?? []) {
       if (rides >= bestRides) break;
       if (++work % 2048 === 0) yield;
-      const offset = Math.ceil((current.time - train.leave) / DAY) * DAY;
+      const activeDay = resolveNextActiveDayOffset(context, train.templateIndex, Math.ceil((current.time - train.leave) / DAY));
+      if (activeDay === null) continue;
+      const offset = activeDay * DAY;
       const instances = boarded[train.templateIndex] ??= new Map<number, number>();
       const scannedFrom = instances.get(offset) ?? train.stops.length;
       if (train.stationId >= scannedFrom) continue;
@@ -201,7 +210,9 @@ function* lastVisitSteps(context: TransferContext, targets: number[], deadline: 
     if (current.ridden) {
       const arrivalLimit = targetMask.has(current.station) ? Math.max(deadline, current.time - transferTime) : current.time - transferTime;
       for (const train of context.stationTrainsById[current.station] ?? []) {
-        const offset = Math.floor((arrivalLimit - train.arrive) / DAY) * DAY;
+        const activeDay = resolvePrevActiveDayOffset(context, train.templateIndex, Math.floor((arrivalLimit - train.arrive) / DAY));
+        if (activeDay === null) continue;
+        const offset = activeDay * DAY;
         const instances = alighted[train.templateIndex] ??= new Map<number, number>();
         const scannedTo = instances.get(offset) ?? -1;
         if (train.stationId <= scannedTo) continue;
@@ -256,7 +267,7 @@ export function* minimalTransferTimeSteps(source: TransferTrainSource, filter: T
   while (now < DAY) {
     const first = yield* firstVisitSteps(context, sources, now, transferTime, speed, targets);
     const arrival = Math.min(...targets.map(station => first[station]!));
-    if (!Number.isFinite(arrival)) { options.onProgress?.(1); return []; }
+    if (!Number.isFinite(arrival)) { options.onProgress?.(1); return result; }
     const last = yield* lastVisitSteps(context, targets, arrival, transferTime, speed, sources);
     const latest = Math.floor(Math.max(...sources.map(station => last[station]!)));
     if (latest < now || !Number.isFinite(latest)) throw new Error('Arrival window did not advance');

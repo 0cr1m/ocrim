@@ -6,6 +6,7 @@ import type {
   TrainStop,
   TransferStationTrain,
 } from '../types.ts';
+import type { TransferScheduleCalendar } from './calendar.ts';
 import type { ContinuationBoundsLayer } from './continuationBounds.ts';
 import type { TopKBucket } from './topKBucket.ts';
 
@@ -20,6 +21,7 @@ export interface TransferTrainSource {
   trainsMap: Map<string, TrainRecord>;
   stationNodes: StationNodesMap;
   stationsById?: StationsByIdMap;
+  transferCalendar?: TransferScheduleCalendar;
 }
 
 /** 功能：表示一段线路经过的有序标签和用于去重的标签集合。 */
@@ -40,6 +42,7 @@ export interface IndexedTransferStationTrain extends TransferStationTrain {
   stopStationIds: Int32Array;
   distancePrefix: Float64Array;
   templateIndex: number;
+  serviceDayPatternIndex?: number;
 }
 
 /** 功能：表示换乘搜索使用的列车索引模板。 */
@@ -51,6 +54,7 @@ export interface IndexedTrainTemplate {
   stopStationIds: Int32Array;
   distancePrefix: Float64Array;
   templateIndex: number;
+  serviceDayPatternIndex?: number;
 }
 
 /** 功能：表示方案状态中的列车乘坐区段。 */
@@ -201,6 +205,7 @@ export interface TransferContext {
   trainsMap: Map<string, TrainRecord>;
   stationNodes: StationNodesMap;
   stationsById?: StationsByIdMap;
+  transferCalendar?: TransferScheduleCalendar;
   debugLog: (..._args: unknown[]) => void;
   stationIndexById: Map<string, number>;
   stationIds: string[];

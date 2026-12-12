@@ -74,6 +74,14 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
     for (const index of [normalized.trainsMap, normalized.trainIdsByName, normalized.stationPinyinByName]) {
       for (const value of index.values()) { yield* freezeDataSteps(value); yield; }
     }
+    if (normalized.transferCalendar) {
+      for (const template of normalized.transferCalendar.templates) {
+        if (!Object.isFrozen(template.train)) {
+          yield* freezeDataSteps(template.train);
+          yield;
+        }
+      }
+    }
   }
   await finishStepsAsync(freezeIndexes(), cooperativeOptions);
   options.checkCancelled?.();
@@ -126,7 +134,8 @@ export function transferCalculate(runtime: CoreRuntime, request: TransferRequest
   if (!Number.isInteger(width) || width < 1) throw new RangeError('searchWidth must be a positive integer.');
   if (!Number.isFinite(speed) || speed <= 0) throw new RangeError('crossStationSpeedKmh must be positive.');
   return freezeData(calculateTransfer({ trainsMap: core.trains?.trainsMap ?? new Map(),
-    stationNodes: core.rail.stationNodes, stationsById: core.rail.stationsById }, request.filter,
+    stationNodes: core.rail.stationNodes, stationsById: core.rail.stationsById,
+    ...(core.trains?.transferCalendar ? { transferCalendar: core.trains.transferCalendar } : {}) }, request.filter,
     typeof request.fromStationIds === 'string' ? request.fromStationIds : [...request.fromStationIds],
     typeof request.toStationIds === 'string' ? request.toStationIds : [...request.toStationIds],
     request.startTimeMinutes, minimum, width, routeIdMode, speed,
@@ -138,7 +147,12 @@ export function transferCalculate(runtime: CoreRuntime, request: TransferRequest
 function transferTimeInputs(runtime: CoreRuntime, request: TransferTimeRequest) {
   const core = owned(runtime).core;
   return {
-    source: { trainsMap: core.trains?.trainsMap ?? new Map(), stationNodes: core.rail.stationNodes, stationsById: core.rail.stationsById },
+    source: {
+      trainsMap: core.trains?.trainsMap ?? new Map(),
+      stationNodes: core.rail.stationNodes,
+      stationsById: core.rail.stationsById,
+      ...(core.trains?.transferCalendar ? { transferCalendar: core.trains.transferCalendar } : {}),
+    },
     from: typeof request.fromStationIds === 'string' ? request.fromStationIds : [...request.fromStationIds],
     to: typeof request.toStationIds === 'string' ? request.toStationIds : [...request.toStationIds],
     minimum: request.minimumTransferMinutes ?? 15, speed: request.crossStationSpeedKmh ?? 30,

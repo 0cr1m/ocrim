@@ -136,10 +136,9 @@ function resolveTransferTrainRecord(params: TransferTrainRecordParams): TrainRec
   const { core, transferInfo, transferTrainItem } = params;
   const trainId = String(transferTrainItem?.trainId || '').trim();
   if (!trainId) return null;
-  const localTrain = getTrainByReference(core, trainId);
-  if (localTrain) return localTrain;
   const matchedLeg = (transferInfo?.trains || []).find((trainLeg: TransferTrainLeg) => trainLeg.trainId === trainId);
-  return matchedLeg?.train || null;
+  if (matchedLeg?.train?.stops?.length) return matchedLeg.train;
+  return getTrainByReference(core, trainId) || matchedLeg?.train || null;
 }
 
 /**

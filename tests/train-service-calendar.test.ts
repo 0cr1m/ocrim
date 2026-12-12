@@ -16,15 +16,22 @@ import {
 import { analyzeTrainStatistics } from '../core/analysis.ts';
 import {
   createCoreFromOsmData,
+  getStationFirstVisitTime,
+  getStationLastVisitTime,
   getTrainByReference,
+  getTrainPositions,
+  minimalTransferTime,
+  minimalTransferTimeAsync,
   queryTrainsByStation,
   queryTrainsByWayPoint,
   replaceTrainsAsync,
+  transferCalculate,
   type RawTrainScheduleMap,
 } from '../core/index.ts';
 import { CURRENT_RAIL_SYSTEM_PROFILE, isValidTrainReference } from '../core/rules.ts';
 import { buildUnifiedSearchSuggestions } from '../src/features/search/searchSuggestions.ts';
 import { buildTrainSearchResult } from '../src/features/search/searchUseCases.ts';
+import { buildTransferHoverPreview, buildTransferTimeline } from '../src/features/transfer/transfer.viewmodels.ts';
 import { createColorScheme } from '../src/map/styles/colorScheme.ts';
 import { getStationsWithPassenger } from '../preprocess/pipeline/data-process-2.ts';
 import { splitScheduleIntoRoutingLayers } from '../preprocess/pipeline/data-process-4.ts';
@@ -774,4 +781,292 @@ test('Plan B disambiguates split timetable-change instances and filters traincou
   });
   assert.equal(trainCountScheme.getLineType(core.rail.waysMap.get(0)!), 'train_count_level_0');
   assert.equal(trainCountScheme.getLineType(core.rail.waysMap.get(1)!), 'train_count_level_1');
+
+  // 调图日 10-15 的列车位置：03:00 仅 10-14 始发旧图在途，23:00 仅 10-15 始发新图在途
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-14', 3 * 60).length, 1);
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-14', 3 * 60)[0]?.date, 1);
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-15', 3 * 60).length, 0);
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-14', 23 * 60).length, 0);
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-15', 23 * 60).length, 1);
+  assert.equal(getTrainPositions(core, 'CR:Z204@2026-10-15', 23 * 60)[0]?.date, 0);
+
+  // 调图日 10-15 的中转查询：21:00 从乙->丙只能乘新图 22:30，不能乘已过期的 10-14 旧图 22:00；从甲->丙无车
+  const oct15FromB = transferCalculate(core, {
+    filter: {},
+    fromStationIds: 'CR:乙站',
+    toStationIds: 'CR:丙站',
+    startTimeMinutes: 21 * 60,
+  });
+  assert.equal(oct15FromB.length, 1);
+  assert.equal(oct15FromB[0]!.trains[0]!.trainId, 'CR:Z204@2026-10-15');
+  assert.equal(oct15FromB[0]!.trains[0]!.leave, 22 * 60 + 30);
+  assert.equal(oct15FromB[0]!.trains[0]!.arrive, 1440 + 6 * 60 + 36);
+  const oct15FromA = transferCalculate(core, {
+    filter: {},
+    fromStationIds: 'CR:甲站',
+    toStationIds: 'CR:丙站',
+    startTimeMinutes: 19 * 60,
+  });
+  assert.deepEqual(oct15FromA, []);
+});
+
+test('multi-date getTrainPositions respects active serviceDayOffsets across 1-night and 2-night schedules', async () => {
+  const osm = buildCompactPublishedOsmData(buildThreeStationLinearOsm());
+  const raw: Record<string, unknown> = {
+    metadata: { trainScheduleDate: '2026-10-14' },
+    // 仅 10-14 始发的 1 晚跨夜车：22:00 -> 02:00(+1) -> 06:00(+1)
+    'CR:Z10': {
+      id: 'CR:Z10',
+      name: 'Z10',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '22:00', leave: '22:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '02:00', leave: '02:10', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '06:00', leave: '06:00', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // 10-14 与 10-15 始发的 2 晚跨夜车：21:00 -> 12:00(+1) -> 05:00(+2)
+    'CR:Y20': {
+      id: 'CR:Y20',
+      name: 'Y20',
+      network: 'CR',
+      type: '25G',
+      rundays: ['20261014', '20261015'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '21:00', leave: '21:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '12:00', leave: '12:10', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '05:00', leave: '05:00', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // 10-16 开行的日间短途车，用于将 2026-10-16 纳入日历范围
+    'CR:D1': {
+      id: 'CR:D1',
+      name: 'D1',
+      network: 'CR',
+      type: 'CRH2A',
+      rundays: ['20261016'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '08:30', leave: '08:30', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+  };
+
+  const packed = await buildValidatedPackedTrainSchedule(osm, raw);
+  const core = createCoreFromOsmData(osm);
+
+  // 10-14：Z10 仅 23:00 在途（offset 0），03:00 不应幻影出现 10-13 班次
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-14' });
+  assert.equal(getTrainPositions(core, 'CR:Z10', 3 * 60).length, 0);
+  const z10Night14 = getTrainPositions(core, 'CR:Z10', 23 * 60);
+  assert.equal(z10Night14.length, 1);
+  assert.equal(z10Night14[0]!.date, 0);
+
+  // 10-15：Z10 仅 03:00 在途（offset 1），23:00 不应幻影出现 10-15 始发；Y20 在 03:00 仅 10-14 班次（date=1），无 date=2 幻影
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-15' });
+  const z10Morning15 = getTrainPositions(core, 'CR:Z10', 3 * 60);
+  assert.equal(z10Morning15.length, 1);
+  assert.equal(z10Morning15[0]!.date, 1);
+  assert.equal(getTrainPositions(core, 'CR:Z10', 23 * 60).length, 0);
+  assert.deepEqual(getTrainPositions(core, 'CR:Y20', 3 * 60).map((pos) => pos.date), [1]);
+
+  // 10-16：Y20 同时存在 10-15（date=1）与 10-14（date=2）两趟在途，03:00 应同时返回两个位置，23:00 无 10-16 始发
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-16' });
+  assert.deepEqual(getTrainPositions(core, 'CR:Y20', 3 * 60).map((pos) => pos.date), [1, 2]);
+  assert.deepEqual(getTrainPositions(core, 'CR:Y20', 23 * 60).map((pos) => pos.date), [1]);
+});
+
+test('multi-date transferCalculate, FVT/LVT and minimalTransferTime handle carry-over, future-only trains and timetable changes', async () => {
+  const osm = buildCompactPublishedOsmData(buildThreeStationLinearOsm());
+  const raw: Record<string, unknown> = {
+    metadata: { trainScheduleDate: '2026-10-14' },
+    // 仅 10-14 开行：甲 10:00 -> 乙 11:00
+    'CR:G1': {
+      id: 'CR:G1',
+      name: 'G1',
+      network: 'CR',
+      type: 'CR400AF',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '10:00', leave: '10:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '11:00', leave: '11:00', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    // 仅 10-16 开行（10-14 当日未开行，隔 2 天）：乙 09:00 -> 丙 10:00
+    'CR:G2': {
+      id: 'CR:G2',
+      name: 'G2',
+      network: 'CR',
+      type: 'CR400BF',
+      rundays: ['20261016'],
+      stops: [
+        { station: '乙站', stationId: 'CR:乙站', arrive: '09:00', leave: '09:00', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '10:00', leave: '10:00', cityName: '丙市' },
+      ],
+      route: { paths: [[[1, 2], [1, 0], [2, 2]]], dists: [10] },
+    },
+    // 仅 10-14 开行的跨夜车：甲 22:00 -> 乙 02:00(+1) -> 丙 06:00(+1)
+    'CR:Z10': {
+      id: 'CR:Z10',
+      name: 'Z10',
+      network: 'CR',
+      type: '25T',
+      rundays: ['20261014'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '22:00', leave: '22:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '02:00', leave: '02:00', cityName: '乙市' },
+        { station: '丙站', stationId: 'CR:丙站', arrive: '06:00', leave: '06:00', cityName: '丙市' },
+      ],
+      route: {
+        paths: [
+          [[0, 2], [0, 0], [1, 2]],
+          [[1, 2], [1, 0], [2, 2]],
+        ],
+        dists: [10, 10],
+      },
+    },
+    // 10-14..10-15 旧图，10-16 切换新图 #2
+    'CR:G13': {
+      id: 'CR:G13',
+      name: 'G13',
+      network: 'CR',
+      type: 'CR400AF',
+      rundays: ['20261014', '20261015'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '08:10', leave: '08:10', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    'CR:G13#2': {
+      id: 'CR:G13',
+      name: 'G13',
+      network: 'CR',
+      type: 'CR400BF-Z',
+      rundays: ['20261016'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '09:30', leave: '09:30', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '09:42', leave: '09:42', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+  };
+
+  const packed = await buildValidatedPackedTrainSchedule(osm, raw);
+  const core = createCoreFromOsmData(osm);
+
+  // --- 1. 2026-10-14：仅筛选高铁（G）时，必须能接驳 2 天后（10-16）才开行的未来车次 G2 ---
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-14' });
+  assert.equal(core.trains!.trainsMap.has('CR:G2'), false, 'G2 在 10-14 当日停运，不应出现在当日 trainsMap');
+  const gOnly = { G: { active: true }, Z: { active: false } };
+  const futureTransfer = transferCalculate(core, {
+    filter: gOnly,
+    fromStationIds: 'CR:甲站',
+    toStationIds: 'CR:丙站',
+    startTimeMinutes: 8 * 60 + 30,
+  });
+  assert.equal(futureTransfer.length, 1);
+  assert.deepEqual(futureTransfer[0]!.trains.map((leg) => leg.trainId), ['CR:G1', 'CR:G2']);
+  assert.equal(futureTransfer[0]!.trains[0]!.leave, 10 * 60);
+  assert.equal(futureTransfer[0]!.trains[1]!.leave, 2 * 1440 + 9 * 60);
+  assert.equal(futureTransfer[0]!.arrive, 2 * 1440 + 10 * 60);
+  assert.equal(Object.isFrozen(futureTransfer[0]!.trains[1]!.train), true);
+  // 未来车次不在 trainsMap 中，但前端时间轴与悬停预览仍能读取 leg.train 正常渲染
+  const futureTimeline = buildTransferTimeline(futureTransfer[0]!, (id) => getTrainByReference(core, id), (m) => `${m}m`);
+  assert.ok(futureTimeline.some((item) => item.type === 'train-group' && item.trainId === 'CR:G2' && item.desc === '乙站 → 丙站'));
+  const futurePreview = buildTransferHoverPreview(futureTransfer[0]!, (id) => getTrainByReference(core, id));
+  assert.deepEqual(futurePreview.stops, ['CR:甲站', 'CR:乙站', 'CR:丙站']);
+  assert.equal(futurePreview.paths.length, 2);
+
+  // 10-14 仅高铁的 FVT/LVT/minimalTransferTime：10-15 08:00 的 G13#1 仍可赶上 10-16 09:00 的 G2，但 10-16 改图后的 G13#2(09:30)赶不上，因此 LVT 精确落在 10-15 08:00 (1920)
+  const fvt14 = getStationFirstVisitTime(core, { filter: gOnly, fromStationIds: 'CR:甲站', toStationIds: 'CR:丙站', startTimeMinutes: 8 * 60 + 30 });
+  assert.equal(fvt14.get('CR:丙站'), 2 * 1440 + 10 * 60);
+  const lvt14 = getStationLastVisitTime(core, { filter: gOnly, fromStationIds: 'CR:甲站', toStationIds: 'CR:丙站' }, fvt14);
+  assert.equal(lvt14.get('CR:甲站'), 1440 + 8 * 60);
+  const mtt14 = await minimalTransferTimeAsync(core, { filter: gOnly, fromStationIds: 'CR:甲站', toStationIds: 'CR:丙站' }, { includeJourneys: true });
+  assert.deepEqual(mtt14.map(({ journey: _j, ...range }) => range), [{ departL: 0, departR: 1439, arrive: 2 * 1440 + 10 * 60 }]);
+  assert.deepEqual(mtt14[0]!.journey!.map((leg) => leg.trainId), ['CR:G13', 'CR:G2']);
+  assert.equal(mtt14[0]!.journey![0]!.leave, 1440 + 8 * 60);
+
+  // 10-14 01:00 从乙->丙（仅 Z）：不能误乘不存在的 10-13 始发 Z10，只能乘 10-14 始发的 +1 天 02:00
+  const zOnly = { Z: { active: true }, G: { active: false } };
+  const oct14EarlyZ = transferCalculate(core, {
+    filter: zOnly,
+    fromStationIds: 'CR:乙站',
+    toStationIds: 'CR:丙站',
+    startTimeMinutes: 60,
+  });
+  assert.equal(oct14EarlyZ.length, 1);
+  assert.equal(oct14EarlyZ[0]!.trains[0]!.leave, 1440 + 2 * 60);
+  assert.equal(oct14EarlyZ[0]!.arrive, 1440 + 6 * 60);
+
+  // --- 2. 2026-10-15：前日跨夜 Z10 可在 02:00 登乘（dayOffset=-1），03:00 后停运无方案；G13 跨过午夜切换到 10-16 新图 #2 ---
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-15' });
+  const oct15CarryZ = transferCalculate(core, {
+    filter: zOnly,
+    fromStationIds: 'CR:乙站',
+    toStationIds: 'CR:丙站',
+    startTimeMinutes: 60,
+  });
+  assert.equal(oct15CarryZ.length, 1);
+  assert.equal(oct15CarryZ[0]!.trains[0]!.trainId, 'CR:Z10');
+  assert.equal(oct15CarryZ[0]!.trains[0]!.leave, 2 * 60);
+  assert.equal(oct15CarryZ[0]!.arrive, 6 * 60);
+  assert.deepEqual(
+    transferCalculate(core, { filter: zOnly, fromStationIds: 'CR:乙站', toStationIds: 'CR:丙站', startTimeMinutes: 3 * 60 }),
+    [],
+  );
+  // 有限日历下 minimalTransferTime 保留 00:00..02:00 可达窗口，后续无车不再整段清空
+  assert.deepEqual(
+    minimalTransferTime(core, { filter: zOnly, fromStationIds: 'CR:乙站', toStationIds: 'CR:丙站' }),
+    [{ departL: 0, departR: 2 * 60, arrive: 6 * 60 }],
+  );
+
+  // 10-15 09:00 甲->乙：错过当日 08:00 旧图 G13 后，次日（10-16）应自动匹配新图 G13#2（09:30 -> 09:42）
+  const oct15LateG13 = transferCalculate(core, {
+    filter: gOnly,
+    fromStationIds: 'CR:甲站',
+    toStationIds: 'CR:乙站',
+    startTimeMinutes: 9 * 60,
+  });
+  assert.equal(oct15LateG13.length, 1);
+  assert.equal(oct15LateG13[0]!.trains[0]!.trainId, 'CR:G13@2026-10-16');
+  assert.equal(oct15LateG13[0]!.trains[0]!.train.type, 'CR400BF-Z');
+  assert.equal(oct15LateG13[0]!.trains[0]!.leave, 1440 + 9 * 60 + 30);
+  assert.equal(oct15LateG13[0]!.arrive, 1440 + 9 * 60 + 42);
+
+  // 10-15 甲->乙 全天最早到达窗口：00:00..08:00 走旧图 G13，08:01..23:59 走 10-16 新图 G13#2
+  const oct15MttG13 = await minimalTransferTimeAsync(core, {
+    filter: gOnly,
+    fromStationIds: 'CR:甲站',
+    toStationIds: 'CR:乙站',
+  }, { includeJourneys: true });
+  assert.deepEqual(
+    oct15MttG13.map(({ journey: _j, ...range }) => range),
+    [
+      { departL: 0, departR: 8 * 60, arrive: 8 * 60 + 10 },
+      { departL: 8 * 60 + 1, departR: 1439, arrive: 1440 + 9 * 60 + 42 },
+    ],
+  );
+  assert.equal(oct15MttG13[0]!.journey![0]!.trainId, 'CR:G13');
+  assert.equal(oct15MttG13[1]!.journey![0]!.trainId, 'CR:G13@2026-10-16');
+  assert.equal(oct15MttG13[1]!.journey![0]!.leave, 1440 + 9 * 60 + 30);
 });

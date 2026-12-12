@@ -1,6 +1,11 @@
 import FastPriorityQueue from 'fastpriorityqueue';
 export { getStationFirstVisitTime, getStationLastVisitTime, minimalTransferTime } from './transfer/visitTimes.ts';
-import { calculateStationDistanceMeters, createTransferContext, hasTransferPath } from './transfer/indexes.ts';
+import {
+  calculateStationDistanceMeters,
+  createTransferContext,
+  hasTransferPath,
+  resolveNextActiveDayOffset,
+} from './transfer/indexes.ts';
 import type {
   CrossStationTransferItem,
   TrainFilterMap,
@@ -831,15 +836,6 @@ function removeTargetSummaryEntry(targetSummary: TargetSummaryState, key: string
 /**
  * 功能：在站点首次可达时，按需激活该站所有后续可上车事件。
  * 副作用：会向事件队列写入 board 事件。
- * @param {{
- *   context: TransferContext,
- *   stationId: number,
- *   firstAvailableTime: number,
- *   stationBoardActivated: Uint8Array,
- *   eventQueue: FastPriorityQueue<[number, number, number, number, TransferEvent]>,
- *   scheduler: EventScheduler,
- * }} params
- * @returns {void}
  */
 function activateStationBoardEvents(params: ActivateStationBoardEventsParams): void {
   const {
@@ -858,7 +854,9 @@ function activateStationBoardEvents(params: ActivateStationBoardEventsParams): v
     if (transferTrain.stationId >= transferTrain.stops.length - 1) continue;
     const leaveTime = transferTrain.leave;
     if (!Number.isFinite(leaveTime)) continue;
-    const dayOffset = getFirstEventDayOffset(firstAvailableTime, leaveTime);
+    const minDayOffset = getFirstEventDayOffset(firstAvailableTime, leaveTime);
+    const dayOffset = resolveNextActiveDayOffset(context, transferTrain.templateIndex, minDayOffset);
+    if (dayOffset === null) continue;
     enqueueEvent(eventQueue, scheduler, {
       kind: 'board',
       time: leaveTime + dayOffset * MINUTES_PER_DAY,
@@ -1096,7 +1094,11 @@ function transferCalculateWithContext(
     pendingPhysicalQueueInitialized: false,
     pendingPhysicalQueue: new FastPriorityQueue<PriorityAndSerialEntry>(comparePriorityAndSerialEntries),
   };
-  const idleWindow = MINUTES_PER_DAY + context.maxTrainDuration;
+  const baseIdleWindow = MINUTES_PER_DAY + context.maxTrainDuration;
+  const discoveryIdleDays = context.transferCalendar
+    ? Math.min(8, Math.max(1, context.transferCalendar.maxDayOffset + 1))
+    : 1;
+  const discoveryIdleWindow = discoveryIdleDays * MINUTES_PER_DAY + context.maxTrainDuration;
   let lastImprovementTime = startTime;
   let bestArrivalTime = Infinity;
   const templateCount = context.trainTemplates.length;
@@ -1275,9 +1277,10 @@ function transferCalculateWithContext(
     scheduler.activeEventSerials[serial] = 0;
 
     if (scheduler.targetArrivalLimit !== null && priorityTime > scheduler.targetArrivalLimit) break;
+    const activeIdleWindow = Number.isFinite(bestArrivalTime) ? baseIdleWindow : discoveryIdleWindow;
     if (
       scheduler.targetArrivalLimit === null &&
-      priorityTime > lastImprovementTime + idleWindow + scheduler.maxHeuristicTime
+      priorityTime > lastImprovementTime + activeIdleWindow + scheduler.maxHeuristicTime
     ) {
       break;
     }
@@ -1286,12 +1289,15 @@ function transferCalculateWithContext(
       const template = context.trainTemplates[event.templateIndex];
       const eventStop = template?.stops[event.stopIndex];
       if (!template || !eventStop) continue;
-      const nextTime = eventStop.leave + (event.dayOffset + 1) * MINUTES_PER_DAY;
-      enqueueEvent(eventQueue, scheduler, {
-        ...event,
-        time: nextTime,
-        dayOffset: event.dayOffset + 1,
-      });
+      const nextDayOffset = resolveNextActiveDayOffset(context, event.templateIndex, event.dayOffset + 1);
+      if (nextDayOffset !== null) {
+        const nextTime = eventStop.leave + nextDayOffset * MINUTES_PER_DAY;
+        enqueueEvent(eventQueue, scheduler, {
+          ...event,
+          time: nextTime,
+          dayOffset: nextDayOffset,
+        });
+      }
 
       const stationBucket = stationBuckets[event.stationId];
       if (!stationBucket || stationBucket.entries.length === 0) continue;

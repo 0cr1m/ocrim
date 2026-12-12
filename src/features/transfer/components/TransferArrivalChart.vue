@@ -25,6 +25,9 @@
       <div><dt>最早到达</dt><dd>{{ arrivalClock(arrival) }}</dd></div>
       <div><dt>到达耗时</dt><dd>{{ durationText(arrival - selected) }}</dd></div>
     </dl>
+    <p v-else-if="props.ranges.length > 0" class="arrival-readout-empty" aria-live="polite">
+      {{ formatTime(selected) }} 后在当前开行日历范围内无可用换乘方案
+    </p>
     <section v-if="journeyTimelines.some(timeline => timeline.length)" class="arrival-journey" aria-label="中转方案">
       <h3>中转方案</h3>
       <div class="arrival-journey-layout" :style="{ height: journeyHeight ? `${journeyHeight}px` : undefined }">
@@ -34,7 +37,7 @@
         </div>
       </div>
     </section>
-    <p class="arrival-chart-note">00:00–23:59 任意分钟出发的最早到达耗时，包含等车与中转。按当前时刻表每日重复计算，行程至少乘坐一趟列车。下降线段表示等待同一到达班次，竖线上跳表示错过班次；竖线下端对应最后可赶车的分钟。可点击图表或拖动滑块查看。</p>
+    <p class="arrival-chart-note">00:00–23:59 任意分钟出发的最早到达耗时，包含等车与中转。多日时刻表按各日实际开行计划计算（旧单日时刻表按每日重复计算），行程至少乘坐一趟列车。下降线段表示等待同一到达班次，竖线上跳表示错过班次；竖线下端对应最后可赶车的分钟。可点击图表或拖动滑块查看。</p>
   </div>
 </template>
 
@@ -137,6 +140,7 @@ input[type="range"] { width: 100%; margin: 12px 0; accent-color: #2563eb; }
 .arrival-readout > div { display: flex; align-items: baseline; gap: 6px; }
 .arrival-readout dt { font-size: 11px; color: #64748b; }
 .arrival-readout dd { margin: 0; color: #0f172a; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.arrival-readout-empty { margin: 0; padding: 8px 0; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 12px; }
 .arrival-journey { margin-top: 16px; }
 .arrival-journey h3 { font-size: 14px; color: #0f172a; }
 .arrival-journey-layout { position: relative; display: grid; }

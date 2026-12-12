@@ -227,7 +227,7 @@ export function buildTransferTimeline(
   });
 
   const buildTrainGroupItem = (train: TransferTrainLeg, trainIndex: number): TimelineItemWithDash => {
-    const fullTrain = fetchTrainById(train.trainId) || train.train;
+    const fullTrain = train.train?.stops?.length ? train.train : (fetchTrainById(train.trainId) || train.train);
     const stopsList = fullTrain.stops;
     const fromIdx = train.fromId;
     const toIdx = train.toId;
@@ -639,7 +639,7 @@ export function buildTransferHoverPreview(
       });
     }
 
-    const stopList = localTrain?.stops || leg.trainLeg.train.stops;
+    const stopList = leg.trainLeg.train.stops?.length ? leg.trainLeg.train.stops : (localTrain?.stops || []);
     const fromStation = stopList[leg.trainLeg.fromId]?.stationId;
     const toStation = stopList[leg.trainLeg.toId]?.stationId;
 

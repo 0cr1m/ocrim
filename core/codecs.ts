@@ -8,7 +8,7 @@ export type { TrainRouteEncoding, TrainRoutePathTuple, PublishedTrainRoutePaths 
 export { TRAIN_ROUTE_SEGMENT_ENCODING, prepareTrainRoutes, decodeTrainRoute,
   collectTrainRouteDirections, encodeTrainRouteSegmentDictionary } from './codecs/trainRouteSegments.ts';
 export type { PublishedTrainRouteSegment, DecodedTrainRoute, TrainRouteData } from './codecs/trainRouteSegments.ts';
-export { TRAIN_SERVICE_CALENDAR_ENCODING, isValidIsoDate, shiftIsoDate, isValidTrainScheduleEntryKey,
+export { TRAIN_SERVICE_CALENDAR_ENCODING, isValidIsoDate, shiftIsoDate, diffIsoDays, isValidTrainScheduleEntryKey,
   isPatternActiveAtIndex, doPatternsOverlap, encodeServiceBitmap, decodeServiceBitmapDates,
   prepareTrainServiceCalendar, isTrainActiveOnDate, encodeTrainServiceCalendar } from './codecs/trainServiceCalendar.ts';
 export type { PublishedServiceCalendar, TrainServiceCalendarData,

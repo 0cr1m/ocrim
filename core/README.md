@@ -63,9 +63,9 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 | `getTrainByReference(core, reference)` | 唯一 ID 优先；名称歧义或不存在返回 `null` |
 | `queryTrainsByStation(core, groups)` | 查询按顺序经过各站点组的车次；无匹配返回空数组 |
 | `queryTrainsByWayPoint(core, wayId, coordinate, { includeNeighbours? }?)` | 返回 `{ pointProjection, trains }`。坐标可为 `null`。启用合并且有并行轨道时，同时返回以当前路段为方向基准的 `trainsWithNeighbours`。 |
-| `getTrainPositions(core, reference, timeMinutes)` | 计算跨日位置；不运行或非有限时间返回空数组 |
+| `getTrainPositions(core, reference, timeMinutes)` | 计算列车运行位置；多日时刻表按当前日期实际生效的 `serviceDayOffsets` 计算，旧单日时刻表按 24 小时循环计算；不运行或非有限时间返回空数组 |
 | `findShortestPath(core, stopNodeGroups, highSpeed)` | 先检查物理端点连通性，按需建图；返回路径、距离与评分，不可达返回 `null` |
-| `transferCalculate(core, request)` | 使用当前实例的时刻表返回只读换乘方案；非法数值参数抛出 `RangeError` |
+| `transferCalculate(core, request)` | 使用当前实例的时刻表（含多日开行日历时按实际跨日开行及未来调图变体计算）返回只读换乘方案；非法数值参数抛出 `RangeError` |
 | `getStationFirstVisitTime(core, request)` | FVT：返回至少乘坐一趟列车后的各站最早物理到达时间，以唯一站点 ID 索引 |
 | `getStationLastVisitTime(core, request, firstVisitTimes)` | LVT：返回仍能实现 FVT 最早终点时刻的各站最晚出发时间 |
 | `minimalTransferTime(core, request)` | 结合 FVT/LVT，返回全天 00:00–23:59 的最早到达分段 |
@@ -81,9 +81,9 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 
 时间查询的 `TransferTimeRequest` 只接收 `filter`、`fromStationIds`、`toStationIds`、`minimumTransferMinutes`、`crossStationSpeedKmh` 和 `allowCrossStationTransfers`。FVT 另需 `startTimeMinutes`，返回的 `StationVisitTimes` 是没有写方法的独立站点时间表；不可达为 `Infinity`。LVT 以同一约束下 FVT 的最早终点时刻为截止时间，返回各站最晚出发分钟，不可达为 `-Infinity`。
 
-这些时间查询只考虑至少乘坐一趟列车的行程；首段可以步行接驳，首次上车不收取中转缓冲，同车续乘不重复收取缓冲。下车后再乘车或出站接驳计入中转缓冲，终点直接下车不增加缓冲。使用每日重复时刻表，允许跨午夜及次日乘车，不按当前日期判断实际开行。筛选、跨站开关和速度与普通中转查询共用规则；计算不依赖搜索宽度或路线去重，也不构建铁路寻路图。
+这些时间查询只考虑至少乘坐一趟列车的行程；首段可以步行接驳，首次上车不收取中转缓冲，同车续乘不重复收取缓冲。下车后再乘车或出站接驳计入中转缓冲，终点直接下车不增加缓冲。多日时刻表按 `serviceCalendar` 中各日实际开行计划（含前日跨夜在途及后续日期调图变体）计算，旧单日时刻表仍按每日重复计算。筛选、跨站开关和速度与普通中转查询共用规则；计算不依赖搜索宽度或路线去重，也不构建铁路寻路图。
 
-`minimalTransferTime` 返回独立冻结的 `{ departL, departR, arrive }[]`：出发区间为包含两端的整数分钟，连续覆盖 0–1439，`arrive` 为绝对到达分钟，可超过 1440。无可用乘车行程时返回空数组。先用 FVT 确定最早到达，再用 LVT 求仍可赶上的最晚出发分钟，从其后一整数分钟继续；相邻区间到达时间严格增加。耗时为 `arrive - departure`，图表在上一窗口的 `departR` 处画向上的竖直跳变，其下端表示该分钟仍能赶上前一班次；不把跳变连接成斜线。
+`minimalTransferTime` 返回独立冻结的 `{ departL, departR, arrive }[]`：出发区间为包含两端的整数分钟，连续覆盖当日所有可达出发时段（单日重复模式下覆盖 0–1439；有限多日日历若晚间后续已无可用班次则在最后可达时刻截断），`arrive` 为绝对到达分钟，可超过 1440。无可用乘车行程时返回空数组。先用 FVT 确定最早到达，再用 LVT 求仍可赶上的最晚出发分钟，从其后一整数分钟继续；相邻区间到达时间严格增加。耗时为 `arrive - departure`，图表在上一窗口的 `departR` 处画向上的竖直跳变，其下端表示该分钟仍能赶上前一班次；不把跳变连接成斜线。
 
 `minimalTransferTimeAsync` 复用同一生成器算法，默认以微任务让出。网页须提供按帧/时间预算调度的 `yieldControl`，可注入取消检查及 0–1 进度回调；Core 不读取时钟或浏览器全局。请求和时刻表须在任务期间保持稳定，调用方在数据替换或组件销毁时取消；取消不修改实例、输入或已发布结果。
 

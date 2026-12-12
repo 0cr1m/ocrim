@@ -805,7 +805,7 @@ function findActiveTimelineInterval(
 /**
  * 功能：按给定时刻计算列车位置。
  * 副作用：当前时刻处于行程内时，首次访问可能写入路径和几何缓存。
- * 边界：非有限时刻或无效行程时间返回空列表；任意有限时刻按 24 小时归一化，不逐天循环。
+ * 边界：非有限时刻或无效行程时间返回空列表；多日时刻表按 `serviceDayOffsets` 仅计算当日实际生效班次，旧单日时刻表按 24 小时循环归一化。
  * @param {CoreRuntime} core
  * @param {string} trainReference
  * @param {number} currentTime
@@ -825,19 +825,40 @@ export function getTrainPositions(
   const tripEnd = cachedRoute?.tripEnd ?? train.stops[train.stops.length - 1]!.leave + 5;
   if (!Number.isFinite(tripStart) || !Number.isFinite(tripEnd)) return EMPTY_TRAIN_POSITIONS;
 
-  if (currentTime < tripStart || currentTime >= tripStart + MINUTES_PER_DAY) {
-    // 先缩小极大时刻再减去行程起点，避免浮点数精度吞掉起点偏移。
+  const activeOffsets = train.serviceDayOffsets;
+  let candidateTimes: number[] | null = null;
+  if (activeOffsets) {
+    if (activeOffsets.length === 0) return EMPTY_TRAIN_POSITIONS;
     const timeOfDay = (currentTime % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
-    const offset = (timeOfDay - tripStart % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
-    currentTime = tripStart + offset;
+    for (const dayOffset of activeOffsets) {
+      const absoluteTime = timeOfDay + dayOffset * MINUTES_PER_DAY;
+      if (absoluteTime < tripStart || absoluteTime > tripEnd) continue;
+      if (!candidateTimes) candidateTimes = [];
+      candidateTimes.push(absoluteTime);
+    }
+    if (!candidateTimes) return EMPTY_TRAIN_POSITIONS;
+  } else {
+    if (currentTime < tripStart || currentTime >= tripStart + MINUTES_PER_DAY) {
+      // 先缩小极大时刻再减去行程起点，避免浮点数精度吞掉起点偏移。
+      const timeOfDay = (currentTime % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+      const offset = (timeOfDay - tripStart % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+      currentTime = tripStart + offset;
+    }
+    // 先用时刻表筛掉当前不运行的车次，避免首帧为全部路径创建缓存。
+    if (currentTime > tripEnd) return EMPTY_TRAIN_POSITIONS;
   }
-  // 先用时刻表筛掉当前不运行的车次，避免首帧为全部路径创建缓存。
-  if (currentTime > tripEnd) return EMPTY_TRAIN_POSITIONS;
+
   const routeCache = cachedRoute || getTrainRouteCache(core, train);
   if (!routeCache) return EMPTY_TRAIN_POSITIONS;
   const positions: TrainPosition[] = [];
+  if (!candidateTimes) {
+    candidateTimes = [];
+    for (let absoluteTime = currentTime; absoluteTime <= routeCache.tripEnd; absoluteTime += MINUTES_PER_DAY) {
+      candidateTimes.push(absoluteTime);
+    }
+  }
 
-  for (let absoluteTime = currentTime; absoluteTime <= routeCache.tripEnd; absoluteTime += MINUTES_PER_DAY) {
+  for (const absoluteTime of candidateTimes) {
     const interval = findActiveTimelineInterval(routeCache.timeline, absoluteTime);
     if (!interval) continue;
 
