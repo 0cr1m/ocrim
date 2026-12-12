@@ -4,6 +4,7 @@ import { parseProjectName } from '../lib/pipeline-options.ts';
 import { PROJECTS_DIRECTORY } from '../../config/paths.mts';
 /** 阶段 2：阶段算法保留在本文件，通用 I/O、参数和数据契约共用。 */
 import { CURRENT_RAIL_SYSTEM_PROFILE, classifyTrainService, createStationId, calculateWebMercatorDistanceKm, getNamedRailwayName, isUnnamedRailway } from '../../core/rules.ts';
+import { isValidTrainScheduleEntryKey } from '../../core/codecs.ts';
 
 import FastPriorityQueue from 'fastpriorityqueue';
 
@@ -620,9 +621,12 @@ function recordPassengerStop(
   context: RawStationPassengerContext,
   stationName: string,
   lastStationName: string | null,
-  cityName?: string
+  cityName?: string,
+  countStop: boolean = true
 ): void {
-  incrementStationCount(context.stationsTrainCount, stationName);
+  if (countStop) {
+    incrementStationCount(context.stationsTrainCount, stationName);
+  }
   ensurePassengerStationEntry(context, stationName);
   const normalizedCityName = typeof cityName === 'string' ? cityName.trim() : '';
   if (normalizedCityName && !context.stationCityNames[stationName]) {
@@ -684,20 +688,37 @@ export function getStationsWithPassenger(trainSchedule: PassengerTrainScheduleMa
     display_local: {},
   };
   let trainRecordCount = 0;
+  const countedStationsByTrainId = new Map<string, Set<string>>();
 
   for (const [trainId, train] of Object.entries(trainSchedule)) {
     if (!train || typeof train !== 'object' || !Array.isArray(train.stops)) continue;
-    if (train.id !== trainId) throw new Error(`车次字典 key 与 id 不一致: ${trainId}`);
+    if (!isValidTrainScheduleEntryKey(trainId, train.id)) {
+      throw new Error(`车次字典 key 与 id 不一致: ${trainId}`);
+    }
     trainRecordCount += 1;
     const service = classifyTrainService(train.name, train, CURRENT_RAIL_SYSTEM_PROFILE);
     const displayField = service.highSpeed === 1 ? 'display_highspeed' : 'display_local';
+    const previouslyCountedStations = countedStationsByTrainId.get(train.id);
+    const currentVariantStations = new Set<string>();
     let last: string | null = null;
 
     for (const stop of train.stops) {
       const cur = stop.stationId;
-      recordPassengerStop(passengerContext, cur, last, stop.cityName);
-      incrementStationCount(stationTrainCountsByMode[displayField], cur);
+      const shouldCountStop = !previouslyCountedStations?.has(cur);
+      recordPassengerStop(passengerContext, cur, last, stop.cityName, shouldCountStop);
+      if (shouldCountStop) {
+        incrementStationCount(stationTrainCountsByMode[displayField], cur);
+      }
+      currentVariantStations.add(cur);
       last = cur;
+    }
+
+    if (previouslyCountedStations) {
+      for (const stationId of currentVariantStations) {
+        previouslyCountedStations.add(stationId);
+      }
+    } else {
+      countedStationsByTrainId.set(train.id, currentVariantStations);
     }
   }
   addNonPassengerReversalStations(passengerContext, NON_PASSENGER_REVERSAL_STATIONS);

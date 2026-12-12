@@ -27,6 +27,8 @@ export interface TrainsCore {
   trainsMap: Map<string, TrainRecord>;
   trainIdsByName: Map<string, string[]>;
   stationPinyinByName?: StationPinyinByNameMap;
+  activeDate?: string;
+  availableDates?: string[];
 }
 
 interface CoreCaches {

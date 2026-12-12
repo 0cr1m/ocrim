@@ -35,6 +35,12 @@ export interface TrainLoadingState {
   recovery?: DataLoadRecovery;
 }
 
+export interface TrainScheduleCalendarInfo {
+  activeDate: string | null;
+  defaultDate: string | null;
+  availableDates: readonly string[];
+}
+
 /** 数据源通过普通元数据说明失败后的恢复动作；未知错误默认允许原地重试。 */
 export type DataLoadRecovery = 'retry' | 'reload';
 export interface DataLoadFailure extends Error {

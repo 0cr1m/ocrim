@@ -378,3 +378,61 @@ for (const mode of ['development', 'preview'] as const) {
     });
   }
 }
+
+test('Vite development serves pre-bundled deps under local/cache/vite/deps while keeping private local files 403', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrim-vite-deps-'));
+  let server: ViteDevServer | undefined;
+  try {
+    fs.mkdirSync(path.join(root, 'local/private'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'local/private/secret.json'), '{"secret":true}');
+    fs.mkdirSync(path.join(root, 'local/cache'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'local/cache/secret.txt'), 'secret');
+    fs.symlinkSync(path.resolve(import.meta.dirname, '../node_modules'), path.join(root, 'node_modules'), 'junction');
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><script type="module" src="/entry.js"></script>');
+    fs.writeFileSync(path.join(root, 'entry.js'), "import { ref } from 'vue'; console.log(ref(1));\n");
+
+    assert.equal(typeof viteConfig, 'function');
+    if (typeof viteConfig !== 'function') throw new Error('Expected a Vite configuration function');
+    const baseConfig = await viteConfig({ command: 'serve', mode: 'development' });
+    server = await createServer({
+      ...baseConfig,
+      configFile: false,
+      root,
+      base: '/',
+      logLevel: 'silent',
+      optimizeDeps: { include: ['vue'] },
+      server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false },
+    });
+    await server.listen();
+    const address = server.httpServer?.address();
+    assert.ok(address && typeof address === 'object');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    // 请求入口模块触发 Vite 预构建依赖并返回带 /local/cache/vite/deps/ 的重写导入
+    const entryResponse = await fetch(`${origin}/entry.js`);
+    assert.equal(entryResponse.status, 200);
+    const entryCode = await entryResponse.text();
+    const match = /from\s+["']([^"']*\/local\/cache\/vite\/deps\/[^"']+)["']/.exec(entryCode);
+    assert.ok(match, `expected pre-bundled vue import under local/cache/vite/deps, got: ${entryCode}`);
+
+    const depResponse = await fetch(`${origin}${match[1]!}`);
+    assert.equal(depResponse.status, 200, `pre-bundled dep ${match[1]} must not be blocked with 403`);
+    assert.match(depResponse.headers.get('content-type') || '', /javascript/);
+    assert.ok((await depResponse.text()).length > 0);
+
+    // 非 JS 缓存元数据、同目录私有文件及路径穿越仍保持 403
+    for (const blockedPath of [
+      '/local/cache/vite/deps/_metadata.json',
+      '/local/cache/secret.txt',
+      '/local/private/secret.json',
+      '/local/cache/vite/deps/../../../private/secret.json',
+    ]) {
+      const response = await fetch(`${origin}${blockedPath}`);
+      assert.equal(response.status, 403, `${blockedPath} must remain 403`);
+      await response.text();
+    }
+  } finally {
+    await server?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

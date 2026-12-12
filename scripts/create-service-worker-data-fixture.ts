@@ -10,7 +10,12 @@ const {
   buildPackedPublishedTrainSchedule,
 }: typeof import('../preprocess/pipeline/data-process-5.ts') = require('../preprocess/pipeline/data-process-5.ts');
 const { createCoreFromOsmData, replaceTrainsAsync }: typeof import('../core/index.ts') = require('../core/index.ts');
-const { encodeOsmHybrid, decodeOsmHybrid, encodeTrainRouteSegmentDictionary }: typeof import('../core/codecs.ts') = require('../core/codecs.ts');
+const {
+  encodeOsmHybrid,
+  decodeOsmHybrid,
+  encodeTrainRouteSegmentDictionary,
+  encodeTrainServiceCalendar,
+}: typeof import('../core/codecs.ts') = require('../core/codecs.ts');
 
 const { resolveRepositoryPaths }: typeof import('../config/paths.mts') = require('../config/paths.mts');
 
@@ -73,11 +78,21 @@ function buildFixtureData() {
       metadata: { fixture: true, trainScheduleDate: '2026-10-01' },
       'CR:G1': {
         id: 'CR:G1', name: 'G1', network: 'CR', type: 'CR400AF',
+        rundays: ['20261001', '20261002'],
         stops: [
           { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00' },
           { station: '乙站', stationId: 'CR:乙站', arrive: '08:10', leave: '08:10' },
         ],
         route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+      },
+      'CR:G2': {
+        id: 'CR:G2', name: 'G2', network: 'CR', type: 'CR400BF',
+        rundays: ['20261002'],
+        stops: [
+          { station: '乙站', stationId: 'CR:乙站', arrive: '09:00', leave: '09:00' },
+          { station: '甲站', stationId: 'CR:甲站', arrive: '09:10', leave: '09:10' },
+        ],
+        route: { paths: [[[1, 2], [0, 1], [0, 2]]], dists: [10] },
       },
     },
   };
@@ -94,9 +109,12 @@ async function main(): Promise<void> {
   assertNoExistingData(directory);
   const fixture = buildFixtureData();
   const osm = buildCompactPublishedOsmData(fixture['OSM.json']);
-  const trains = encodeTrainRouteSegmentDictionary(buildPackedPublishedTrainSchedule(fixture['trains.json']));
+  const calendarTrains = encodeTrainServiceCalendar(fixture['trains.json'], { defaultDate: '2026-10-01' });
+  const trains = encodeTrainRouteSegmentDictionary(buildPackedPublishedTrainSchedule(calendarTrains));
   const osmBytes = encodeOsmHybrid(osm);
-  await replaceTrainsAsync(createCoreFromOsmData(decodeOsmHybrid(osmBytes)), trains as Parameters<typeof replaceTrainsAsync>[1]);
+  const core = createCoreFromOsmData(decodeOsmHybrid(osmBytes));
+  await replaceTrainsAsync(core, trains as Parameters<typeof replaceTrainsAsync>[1]);
+  await replaceTrainsAsync(core, trains as Parameters<typeof replaceTrainsAsync>[1], { date: '2026-10-02' });
   const osmAsset = prepareVersionedBrotliBytes('OSM.json', osmBytes, 'bin');
   const trainsAsset = prepareVersionedBrotli('trains.json', trains);
   publishVersionedBrotliAssets(directory, [osmAsset, trainsAsset], buildDataManifest(

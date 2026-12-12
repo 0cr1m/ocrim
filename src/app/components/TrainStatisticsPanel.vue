@@ -26,7 +26,7 @@
         <DialogCloseButton label="关闭列车统计" @close="dialogRef?.close()" />
       </header>
       <div v-if="statistics" class="statistics-content">
-        <p class="statistics-intro">基于当前已加载的时刻表与线路数据。</p>
+        <p class="statistics-intro">基于当前已加载的{{ trains?.activeDate ? ` ${trains.activeDate} ` : '' }}时刻表与线路数据。</p>
         <dl class="statistics-overview">
           <div><dt>车次总数</dt><dd>{{ formatNumber(statistics.trainCount) }}</dd></div>
           <div><dt>参与线路排行</dt><dd>{{ formatNumber(statistics.routedTrainCount) }}</dd></div>

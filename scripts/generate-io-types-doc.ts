@@ -28,7 +28,7 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'data/contracts.ts',
     input: '领域 runtime 和原始车次类型',
-    output: '数据源能力、工厂、清单、进度、车次加载状态和失败恢复策略',
+    output: '数据源能力、工厂、清单、进度、车次加载状态、多日开行日历与失败恢复策略',
     sideEffects: '无',
   },
   {
@@ -87,9 +87,9 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'app/composables/useAppRuntimeShell.ts',
-    input: '颜色方案配置与运行时 service slot',
-    output: '根组件运行时壳层状态（loading、图层选择器、颜色方案切换、合成数据来源标记）',
-    sideEffects: '启动/销毁地图 runtime，管理 loading 焦点',
+    input: '颜色方案配置、日期切换回调与运行时 service slot',
+    output: '根组件运行时壳层状态（loading、图层/日期选择器、颜色方案与开行日期切换、合成数据来源标记）',
+    sideEffects: '启动/销毁地图 runtime，驱动按日重载车次并管理 loading 焦点',
   },
   {
     file: 'app/composables/useAppUiState.ts',
@@ -122,10 +122,16 @@ const moduleSpecs: ModuleSpec[] = [
     sideEffects: '切换定位、列车图层、图例和非客运点位显示，并可能刷新地图',
   },
   {
+    file: 'features/layer-controls/dateCalendar.ts',
+    input: 'ISO 开行日期列表与年月参数',
+    output: '周一优先的日历网格、月份范围边界与中文星期文案',
+    sideEffects: '无（纯函数）',
+  },
+  {
     file: 'map/useMapRuntime.ts',
-    input: '`jsonConfig`、显式 `service slot` 与地图事件回调',
-    output: '地图运行时装配与取消函数（初始化、加载、销毁）',
-    sideEffects: '加载数据、创建图层、注册地图事件与定时器',
+    input: '`jsonConfig`、显式 `service slot`、车次日历回调与地图事件回调',
+    output: '地图运行时装配、按日切换时刻表与取消函数（初始化、加载、销毁）',
+    sideEffects: '加载数据、按日重载车次与受影响配色、创建图层、注册地图事件与定时器',
   },
   {
     file: 'features/search/useSearchActions.ts',
@@ -207,8 +213,8 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'core/codecs.ts',
-    input: '发布对象/字节、路径及字典描述、资源路径',
-    output: '默认字段恢复、格式编解码、独立路径/方向集合与资源路径校验',
+    input: '发布对象/字节、开行日期表、路径及字典描述、资源路径',
+    output: '默认字段恢复、多日开行位图编解码、格式编解码、独立路径/方向集合与资源路径校验',
     sideEffects: '无输入修改、跨调用状态或平台 I/O；Brotli 解压由调用方负责',
   },
   {
@@ -255,9 +261,9 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'features/layer-controls/components/LayerControlsPanel.vue',
-    input: '图层控制显式 props（面板状态、图层开关、颜色方案与动作回调）',
-    output: '图层、定位快捷控制与图层选择面板渲染结果',
-    sideEffects: '注册/注销文档 pointerdown 与 Escape 监听，通过回调关闭图层面板',
+    input: '图层与日期控制显式 props（面板状态、图层开关、颜色方案、可用开行日期与动作回调）',
+    output: '图层、定位、列车与日期快捷按钮及图层/日历选择面板渲染结果',
+    sideEffects: '注册/注销文档 pointerdown 与 Escape 监听，通过回调关闭面板或触发按日重载',
   },
   {
     file: 'features/layer-controls/components/MapLegendPanel.vue',
@@ -484,14 +490,14 @@ const moduleSpecs: ModuleSpec[] = [
   {
     file: 'map/runtime/colorSchemeRuntime.ts',
     input: '样式工厂、图层状态与目标配色方案名',
-    output: '颜色方案预热、切换及已初始化图例条目',
+    output: '颜色方案预热、切换、依赖车次配色失效重建及已初始化图例条目',
     sideEffects: '重建样式图层并在切换失败时回滚先前配色与图例',
   },
   {
     file: 'map/runtime/dataPipelineRuntime.ts',
-    input: '数据源工厂、运行时 service slot、状态/绘制回调与 AbortSignal',
-    output: '地图优先启动流水线与后台车次局部重试控制器',
-    sideEffects: '驱动 OSM/车次加载、协作式 `replaceTrainsAsync` 规范化、释放原始缓存并启动列车 ticker',
+    input: '数据源工厂、运行时 service slot、状态/日历/绘制回调与 AbortSignal',
+    output: '地图优先启动流水线、后台车次局部重试与按开行日期重载控制器',
+    sideEffects: '驱动 OSM/车次加载、协作式 `replaceTrainsAsync` 规范化、按日重载刷新列车与受影响配色、释放原始缓存并启动列车 ticker',
   },
   {
     file: 'map/runtime/eventLifecycle.ts',

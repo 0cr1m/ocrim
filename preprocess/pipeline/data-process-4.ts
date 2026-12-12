@@ -7,6 +7,7 @@ import { PROJECTS_DIRECTORY } from '../../config/paths.mts';
 import type { ShortestPathResult, PublishedOSMData } from '../../core/index.ts';
 import type { CoreRuntime } from '../../core/index.ts';
 import { type RouteValidator, prepareRoute, createRouteValidator } from '../../core/routing.ts';
+import { isValidTrainScheduleEntryKey } from '../../core/codecs.ts';
 import { getTrainByReference, replaceTrainsAsync } from '../../core/index.ts';
 import { type WorkerResultPayload, type RouteWorkerTaskPayload, type RouteWorkerInitPayload, isRouteWorkerReady, isWorkerResultPayload } from '../workers/protocol.ts';
 import { Worker } from 'node:worker_threads';
@@ -254,7 +255,7 @@ function readTrainScheduleMap(filePath: string): { trains: TrainScheduleMap; tra
     if (!isTrainScheduleRecord(train)) {
       throw new Error(`${filePath} contains an invalid train record: ${trainId}.`);
     }
-    if (train.id !== trainId) {
+    if (!isValidTrainScheduleEntryKey(trainId, train.id)) {
       throw new Error(`${filePath} contains a train whose key does not match id: ${trainId}.`);
     }
     trainSchedule[trainId] = train;
@@ -690,10 +691,38 @@ export function buildRoutedTrainSchedule(
   return nextData;
 }
 
+export interface ScheduleRoutingLayer {
+  trainsData: TrainScheduleMap;
+  entryKeyByCanonicalId: Map<string, string>;
+}
+
+/**
+ * 功能：将含多日变体键（如 `CR:G13#2`）的时刻表拆分为若干规范 ID 无冲突的分层，便于复用单日核心寻路流程。
+ * 输入：原始车次表。
+ * 输出：每一层内字典键与 `train.id` 一致的分层列表，附带 canonicalId -> 原始 entryKey 映射。
+ */
+export function splitScheduleIntoRoutingLayers(trainsData: TrainScheduleMap): ScheduleRoutingLayer[] {
+  const layers: ScheduleRoutingLayer[] = [];
+  for (const [entryKey, train] of Object.entries(trainsData)) {
+    const canonicalId = train.id;
+    let targetLayer = layers.find((layer) => !layer.entryKeyByCanonicalId.has(canonicalId));
+    if (!targetLayer) {
+      targetLayer = {
+        trainsData: {},
+        entryKeyByCanonicalId: new Map(),
+      };
+      layers.push(targetLayer);
+    }
+    targetLayer.trainsData[canonicalId] = train;
+    targetLayer.entryKeyByCanonicalId.set(canonicalId, entryKey);
+  }
+  return layers;
+}
+
 /**
  * 函数：runDataProcess4
  * 功能：
- * - 为所有车次并发计算 route，并写出补充 route 后的 `trains-1.json`。
+ * - 为所有车次（含跨日期的不同停站变体）并发计算 route，并写出补充 route 后的 `trains-1.json`。
  * 副作用：
  * - 读取 local/projects 下的 `data-process-4.json` 与 `trains-0.json`。
  * - 创建 worker_threads 子线程并持续输出进度。
@@ -710,28 +739,46 @@ async function runDataProcess4(projectName: string): Promise<void> {
     osmFile: 'data-process-4.json',
     withTrains: false,
   });
-  await replaceTrainsAsync(core, trainsData);
+  const routeInitPayload = createRouteWorkerInitPayload(core);
+  const layers = splitScheduleIntoRoutingLayers(trainsData);
+  const allResults: RouteResultMap = {};
+  const allFailed: Record<string, string> = {};
 
-  const { taskQueue, failed } = buildTaskQueue(core);
-  const runtimeRef = {
-    current: createRuntimeState(taskQueue, WORKER_COUNT, failed),
-  };
+  for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+    const layer = layers[layerIndex]!;
+    if (layers.length > 1) {
+      console.log(`开始寻路分层 ${layerIndex + 1}/${layers.length}（${Object.keys(layer.trainsData).length} 个车次方案）...`);
+    }
+    await replaceTrainsAsync(core, layer.trainsData);
 
-  await startWorkers(WORKER_COUNT, createRouteWorkerInitPayload(core), runtimeRef, core);
+    const { taskQueue, failed } = buildTaskQueue(core);
+    const runtimeRef = {
+      current: createRuntimeState(taskQueue, WORKER_COUNT, failed),
+    };
+
+    if (taskQueue.length > 0) {
+      await startWorkers(WORKER_COUNT, routeInitPayload, runtimeRef, core);
+    }
+
+    for (const [canonicalId, entryKey] of layer.entryKeyByCanonicalId.entries()) {
+      if (runtimeRef.current.result[canonicalId]) {
+        allResults[entryKey] = runtimeRef.current.result[canonicalId];
+      } else if (runtimeRef.current.failed[canonicalId]) {
+        allFailed[entryKey] = runtimeRef.current.failed[canonicalId];
+      } else {
+        allFailed[entryKey] = '车次未进入可寻路任务或未获得有效路径';
+      }
+    }
+  }
 
   console.log('Route calculation completed.');
 
-  for (const trainId of Object.keys(trainsData)) {
-    if (!runtimeRef.current.result[trainId] && !runtimeRef.current.failed[trainId]) {
-      runtimeRef.current.failed[trainId] = '车次未进入可寻路任务或未获得有效路径';
-    }
-  }
-  const failedTrains = Object.entries(runtimeRef.current.failed);
+  const failedTrains = Object.entries(allFailed);
   if (failedTrains.length > 0) {
     console.warn(`已跳过 ${failedTrains.length} 个寻路失败的车次：`);
     for (const [trainId, reason] of failedTrains) console.warn(`  - ${trainId}: ${reason}`);
   }
-  const routedTrains = buildRoutedTrainSchedule(trainsData, runtimeRef.current.result);
+  const routedTrains = buildRoutedTrainSchedule(trainsData, allResults);
   const outputData = withTrainScheduleMetadata(routedTrains, trainScheduleDate);
   writeJSON(`${PROJECTS_DIRECTORY}/${projectName}/trains-1.json`, outputData);
   console.log(`车次路径结果：成功 ${Object.keys(routedTrains).length}，跳过 ${failedTrains.length}。`);

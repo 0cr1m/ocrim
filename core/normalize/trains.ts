@@ -1,5 +1,11 @@
 import { finishSteps } from '../internal/cooperative.ts';
 import { decodeTrainRoute, prepareTrainRoutesSteps } from '../codecs/trainRouteSegments.ts';
+import {
+  isTrainActiveOnDate,
+  isValidIsoDate,
+  isValidTrainScheduleEntryKey,
+  prepareTrainServiceCalendar,
+} from '../codecs/trainServiceCalendar.ts';
 
 import type {
   StationPinyinAliases, StationPinyinByNameMap, StationsByIdMap, RouteResult, TrainRecord, TrainStop,
@@ -51,7 +57,10 @@ type TrainServiceClassifier = (
 
 interface NormalizeTrainScheduleOptions {
   warnLog?: (message: string) => void;
+  date?: string;
 }
+
+const RESERVED_SCHEDULE_KEYS = new Set(['metadata', 'routeSegments', 'stationPinyinByName', 'serviceCalendar']);
 
 /**
  * 功能：读取发布车次数据中的可选车站拼音索引。
@@ -180,6 +189,8 @@ export type NormalizedTrainScheduleData = {
   trainsMap: Map<string, TrainRecord>;
   trainIdsByName: Map<string, string[]>;
   stationPinyinByName: StationPinyinByNameMap;
+  activeDate?: string;
+  availableDates?: string[];
 };
 
 export function normalizeTrainScheduleData(
@@ -202,11 +213,41 @@ export function* normalizeTrainScheduleSteps(
   const trainsMap = new Map<string, TrainRecord>();
   const trainIdsByName = new Map<string, string[]>();
   const routeReader = yield* prepareTrainRoutesSteps(data || {});
+  const serviceCalendar = prepareTrainServiceCalendar(data || {});
   const stationPinyinByName = normalizeStationPinyinByName(data);
 
-  for (const trainId of Object.keys(data || {})) {
+  let activeDate: string | undefined;
+  let activeDateIndex = -1;
+  let availableDates: string[] | undefined;
+  if (serviceCalendar) {
+    activeDate = options.date ?? serviceCalendar.defaultDate;
+    const resolvedIndex = serviceCalendar.dateIndexByDate.get(activeDate);
+    if (resolvedIndex === undefined) {
+      throw new RangeError(`时刻表不包含日期 ${activeDate}`);
+    }
+    activeDateIndex = resolvedIndex;
+    availableDates = [...serviceCalendar.dates];
+  } else {
+    const rawMetadata = (data as Record<string, unknown> | null | undefined)?.metadata;
+    const metadataDate = rawMetadata && typeof rawMetadata === 'object' && !Array.isArray(rawMetadata)
+      && isValidIsoDate((rawMetadata as Record<string, unknown>).trainScheduleDate)
+      ? String((rawMetadata as Record<string, unknown>).trainScheduleDate)
+      : undefined;
+    if (options.date !== undefined) {
+      if (!isValidIsoDate(options.date) || (metadataDate !== undefined && options.date !== metadataDate)) {
+        throw new RangeError(`时刻表不支持切换到日期 ${options.date}`);
+      }
+      activeDate = options.date;
+    } else {
+      activeDate = metadataDate;
+    }
+    if (activeDate) availableDates = [activeDate];
+  }
+
+  for (const entryKey of Object.keys(data || {})) {
     yield;
-    const train = data[trainId];
+    if (RESERVED_SCHEDULE_KEYS.has(entryKey)) continue;
+    const train = data[entryKey];
     if (!train || typeof train !== 'object') continue;
     const rawStops = train.stops;
     if (!Array.isArray(rawStops) || rawStops.length === 0) continue;
@@ -215,7 +256,7 @@ export function* normalizeTrainScheduleSteps(
       || typeof train.name !== 'string'
       || typeof train.network !== 'string'
     ) {
-      throw new Error(`车次 ${trainId} 必须包含 id、name 和 network`);
+      throw new Error(`车次 ${entryKey} 必须包含 id、name 和 network`);
     }
     const identity = normalizeTrainIdentity({
       id: train.id,
@@ -225,11 +266,23 @@ export function* normalizeTrainScheduleSteps(
     if (train.numberFull !== undefined && (!Array.isArray(train.numberFull)
       || train.numberFull.length === 0
       || !Array.from(train.numberFull).every((number) => typeof number === 'string' && Boolean(number.trim())))) {
-      throw new Error(`车次 ${trainId} 的 numberFull 必须为非空车次号数组`);
+      throw new Error(`车次 ${entryKey} 的 numberFull 必须为非空车次号数组`);
     }
-    if (trainId !== identity.id) {
-      throw new Error(`车次字典 key 必须等于 id: ${trainId} !== ${identity.id}`);
+    if (serviceCalendar) {
+      if (!isValidTrainScheduleEntryKey(entryKey, identity.id)) {
+        throw new Error(`车次字典 key 必须等于 id 或其变体键: ${entryKey} !== ${identity.id}`);
+      }
+      if (!isTrainActiveOnDate(train.serviceDays, serviceCalendar, activeDateIndex, `车次 ${entryKey}`)) {
+        if (consumeOwnedInput) data[entryKey] = undefined;
+        continue;
+      }
+      if (trainsMap.has(identity.id)) {
+        throw new Error(`车次 ${identity.id} 在 ${activeDate} 存在重复开行记录`);
+      }
+    } else if (entryKey !== identity.id) {
+      throw new Error(`车次字典 key 必须等于 id: ${entryKey} !== ${identity.id}`);
     }
+    const trainId = identity.id;
     rawStops.forEach((stop, index) => {
       if (
         !stop
@@ -246,7 +299,14 @@ export function* normalizeTrainScheduleSteps(
     if (service.network !== identity.network) {
       throw new Error(`车次 ${trainId} 的分类网络与身份网络不一致`);
     }
-    const { route: rawRoute, labelPrefix: _labelPrefix, ...rawTrainFields } = train;
+    const {
+      route: rawRoute,
+      labelPrefix: _labelPrefix,
+      serviceDays: _serviceDays,
+      rundays: _rundays,
+      serviceWeekdays: _serviceWeekdays,
+      ...rawTrainFields
+    } = train;
     const normalizedTrain: TrainRecord = {
       ...rawTrainFields,
       ...service,
@@ -279,7 +339,7 @@ export function* normalizeTrainScheduleSteps(
       stop.station = station.name;
     }
     // 路线与停站已完整重建，不同时保留整张原始克隆和规范化结果；扩展字段的引用不改变。
-    if (consumeOwnedInput) data[trainId] = undefined;
+    if (consumeOwnedInput) data[entryKey] = undefined;
     if (skip) continue;
     const rolloverMaxSpeedKmh = normalizedTrain.rolloverMaxSpeedKmh;
     if (typeof rolloverMaxSpeedKmh !== 'number' || !Number.isFinite(rolloverMaxSpeedKmh) || rolloverMaxSpeedKmh <= 0) {
@@ -315,5 +375,7 @@ export function* normalizeTrainScheduleSteps(
     trainsMap,
     trainIdsByName,
     stationPinyinByName,
+    ...(activeDate ? { activeDate } : {}),
+    ...(availableDates ? { availableDates } : {}),
   };
 }

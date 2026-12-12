@@ -187,7 +187,7 @@ export function encodeTrainRouteSegmentDictionary(packedRoot: unknown): Record<s
     routeSegments: segments,
   };
   for (const [trainId, train] of Object.entries(root)) {
-    if (trainId === 'metadata' || trainId === 'stationPinyinByName') continue;
+    if (trainId === 'metadata' || trainId === 'stationPinyinByName' || trainId === 'serviceCalendar') continue;
     if (!isRecord(train) || !Object.hasOwn(train, 'route') || train.route === null || train.route === undefined) continue;
     const route = readRoute(train.route, `车次 ${trainId}`);
     const paths = route.paths;

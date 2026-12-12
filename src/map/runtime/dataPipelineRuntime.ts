@@ -11,7 +11,7 @@ import {
 import type { DataSource, DataSourceFactory } from '../../data/contracts.ts';
 import { replaceTrainsAsync } from '../../../core/index.ts';
 import { createCooperativeScheduler } from '../../platform/cooperativeScheduler.ts';
-import { getDataLoadRecovery, type TrainLoadingState } from '../../data/contracts.ts';
+import { getDataLoadRecovery, type TrainLoadingState, type TrainScheduleCalendarInfo } from '../../data/contracts.ts';
 import type { CoreRuntime } from '../../../core/index.ts';
 import type { RuntimeConfig } from '../config/runtimeConfig.ts';
 import type { AssetLoadingStatusEvent, DataManifest } from '../../data/contracts.ts';
@@ -28,7 +28,12 @@ interface MapCoreAttachment {
   attachCore: (core: CoreRuntime) => void;
   refresh: () => void;
 }
-interface TrainCoreAttachment { setCore: (core: CoreRuntime) => void }
+interface TrainCoreAttachment {
+  setCore: (core: CoreRuntime) => void;
+  clearHighlightedTrain?: () => void;
+  clearFeatures?: () => void;
+  refreshCurrentFrame?: () => void;
+}
 
 interface PipelineRuntime {
   dataLoader: DataSource;
@@ -40,6 +45,7 @@ interface PipelineRuntime {
 interface DataPipelineRuntimeParams {
   onMapReady?: () => void;
   onTrainLoadingState?: (state: TrainLoadingState) => void;
+  onTrainScheduleChanged?: (calendar: TrainScheduleCalendarInfo) => void;
   getSignal?: () => AbortSignal | undefined;
   createDataLoader: DataSourceFactory;
   dataLoaderService: ServiceSlot<DataSource>;
@@ -57,7 +63,16 @@ interface DataPipelineRuntimeParams {
   initializeLayerRuntimeState: () => void;
   mountStyleLayers: () => Promise<void>;
   prepareInitialColorScheme: (schemeName: string) => Promise<void>;
+  refreshTrainDependentColorSchemes?: () => Promise<void>;
   startTrainLayerTicker: () => void;
+}
+
+function readServiceCalendarDefaultDate(trainData: unknown): string | null {
+  if (!trainData || typeof trainData !== 'object' || Array.isArray(trainData)) return null;
+  const serviceCalendar = Reflect.get(trainData, 'serviceCalendar');
+  if (!serviceCalendar || typeof serviceCalendar !== 'object' || Array.isArray(serviceCalendar)) return null;
+  const defaultDate = Reflect.get(serviceCalendar, 'defaultDate');
+  return typeof defaultDate === 'string' && defaultDate.trim() ? defaultDate.trim() : null;
 }
 
 /**
@@ -70,6 +85,8 @@ interface DataPipelineRuntimeParams {
 export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
   let activeRuntime: PipelineRuntime | null = null;
   let trainJob: Promise<void> | null = null;
+  let isSwitchingTrainDate = false;
+  let rememberedDefaultTrainDate: string | null = null;
   const {
     createDataLoader,
     dataLoaderService,
@@ -87,8 +104,26 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     initializeLayerRuntimeState,
     mountStyleLayers,
     prepareInitialColorScheme,
+    refreshTrainDependentColorSchemes,
     startTrainLayerTicker,
   } = params;
+
+  const publishTrainScheduleCalendar = (
+    core: CoreRuntime,
+    fallbackDefaultDate: string | null,
+  ): void => {
+    const activeDate = core.trains?.activeDate ?? fallbackDefaultDate ?? null;
+    const defaultDate = fallbackDefaultDate ?? rememberedDefaultTrainDate ?? activeDate;
+    if (defaultDate) rememberedDefaultTrainDate = defaultDate;
+    const availableDates = core.trains?.availableDates?.length
+      ? [...core.trains.availableDates]
+      : (activeDate ? [activeDate] : []);
+    params.onTrainScheduleChanged?.({
+      activeDate,
+      defaultDate,
+      availableDates,
+    });
+  };
 
   /**
    * 功能：将数据加载器的结构化进度事件转换为 UI 文案，并在关键阶段让出一次绘制。
@@ -100,8 +135,11 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     throwIfCancelled(signal);
     const text = formatAssetLoadingStatus(status);
     if (text) {
-      if (status.url === 'trains.json' && activeRuntime) params.onTrainLoadingState?.({ status: 'loading', message: text });
-      else updateLoadingStatusText(text);
+      if (status.url === 'trains.json' && activeRuntime && !isSwitchingTrainDate) {
+        params.onTrainLoadingState?.({ status: 'loading', message: text });
+      } else {
+        updateLoadingStatusText(text);
+      }
     }
     if (shouldYieldAfterAssetStatus(status) && !activeRuntime) {
       await awaitWithSignal(waitForNextPaint(signal), signal);
@@ -225,7 +263,9 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     if (!trainData) {
       throw new Error('列车数据加载失败');
     }
-    setLoadingDataDate?.('trains', pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']));
+    const metadataDate = pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']);
+    const calendarDefaultDate = readServiceCalendarDefaultDate(trainData) ?? metadataDate;
+    setLoadingDataDate?.('trains', calendarDefaultDate);
     params.onTrainLoadingState?.({ status: 'loading', message: '正在准备车次索引...' });
     try {
       await replaceTrainsAsync(runtime.core, trainData, {
@@ -237,8 +277,76 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
       // 成功、规范化失败和取消均释放原始表；重试不会重复使用失败候选。
       runtime.dataLoader.releaseTrainDataCache();
     }
+    publishTrainScheduleCalendar(runtime.core, calendarDefaultDate);
     logElapsed('所有车次数据加载完成');
     debugLog('-'.repeat(50));
+  };
+
+  /**
+   * 功能：按指定开行日期重新加载列车时刻表并刷新依赖车次的图层状态。
+   * 副作用：从数据加载器重新读取原始时刻表、原子替换 `core.trains`、清理并重绘列车图层、刷新受影响配色方案。
+   */
+  const switchTrainDate = async (date: string): Promise<void> => {
+    const runtime = activeRuntime;
+    if (!runtime || !runtime.core.trains) {
+      throw new Error('车次数据尚未准备好，无法切换日期');
+    }
+    if (trainJob || isSwitchingTrainDate) {
+      throw new Error('车次数据正在加载中，请稍后再试');
+    }
+    const signal = params.getSignal?.();
+    throwIfCancelled(signal);
+
+    isSwitchingTrainDate = true;
+    const task = (async () => {
+      updateLoadingStatusText(`正在读取 ${date} 时刻表...`);
+      await awaitWithSignal(waitForNextPaint(signal), signal);
+      throwIfCancelled(signal);
+
+      const trainData = await awaitWithSignal(runtime.dataLoader.fetchTrainData(), signal);
+      throwIfCancelled(signal);
+      if (!trainData) {
+        throw new Error('列车数据加载失败');
+      }
+      const metadataDate = pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']);
+      const calendarDefaultDate = readServiceCalendarDefaultDate(trainData) ?? metadataDate;
+
+      updateLoadingStatusText(`正在切换到 ${date} 时刻表...`);
+      await awaitWithSignal(waitForNextPaint(signal), signal);
+      throwIfCancelled(signal);
+
+      try {
+        await replaceTrainsAsync(runtime.core, trainData, {
+          date,
+          yieldControl: createCooperativeScheduler(signal, () => runtime.mapRuntime.hasActiveInteraction?.() ?? false),
+          checkCancelled: () => throwIfCancelled(signal),
+        });
+        throwIfCancelled(signal);
+      } finally {
+        runtime.dataLoader.releaseTrainDataCache();
+      }
+
+      runtime.trainLayer.clearHighlightedTrain?.();
+      runtime.trainLayer.clearFeatures?.();
+      runtime.trainLayer.refreshCurrentFrame?.();
+
+      if (refreshTrainDependentColorSchemes) {
+        await awaitWithSignal(refreshTrainDependentColorSchemes(), signal);
+        throwIfCancelled(signal);
+      }
+
+      const activeDate = runtime.core.trains?.activeDate ?? date;
+      setLoadingDataDate?.('trains', activeDate);
+      publishTrainScheduleCalendar(runtime.core, calendarDefaultDate);
+      runtime.mapRuntime.refresh();
+      updateLoadingStatusText(`已切换到 ${activeDate} 时刻表`);
+    })().finally(() => {
+      isSwitchingTrainDate = false;
+      if (trainJob === task) trainJob = null;
+    });
+
+    trainJob = task;
+    await task;
   };
 
   /** 只重试车次；进行中的调用共用 Promise，失败不重建已挂载的地图。 */
@@ -273,6 +381,8 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
   const initializeDataPipeline = async (): Promise<void> => {
     activeRuntime = null;
     trainJob = null;
+    isSwitchingTrainDate = false;
+    rememberedDefaultTrainDate = null;
     const signal = params.getSignal?.();
     const runtime = await initializeRailRuntime(signal);
     throwIfCancelled(signal);
@@ -289,5 +399,6 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
   return {
     initializeDataPipeline,
     retryTrainsRuntime,
+    switchTrainDate,
   };
 }

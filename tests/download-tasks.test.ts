@@ -232,12 +232,16 @@ test('complete cached tasks publish into their supplied directories with their s
           ? [{ TrainTypeID: '1', TrainTypeName: { Zh_tw: '自強' } }]
           : [{ GeneralTimetable: {
             GeneralTrainInfo: { TrainNo: String(id), TrainTypeID: '1' },
+            ServiceDay: { Sunday: 1, Monday: 0, Tuesday: 0, Wednesday: 1, Thursday: 0, Friday: 1, Saturday: 0 },
             StopTimes: [{ StationName: { Zh_tw: '測試站' }, ArrivalTime: '10:00' }],
           } }] }),
       });
       const schedule = JSON.parse(fs.readFileSync(path.join(directory, 'trains-0.json'), 'utf8'));
       assert.equal(schedule.metadata.trainScheduleDate, date);
       assert.ok(schedule[`TR:${id}`]); assert.ok(schedule[`THSR:${id}`]);
+      // Sunday(0) + Wednesday(3) + Friday(5) = 1 | 8 | 32 = 41
+      assert.equal(schedule[`TR:${id}`].serviceWeekdays, 41);
+      assert.equal(schedule[`THSR:${id}`].serviceWeekdays, 41);
       const payload = JSON.stringify({
         platformDataVersion: OSM_PLATFORM_DATA_VERSION,
         elements: [{ type: 'node', id, lat: id, lon: 0 }],

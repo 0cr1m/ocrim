@@ -1,5 +1,6 @@
 /** 时刻表身份、站点资料与下载来源合并；不承载几何或发布流程。 */
 import { CURRENT_RAIL_SYSTEM_PROFILE, createStationId, createTrainId, classifyTrainService } from '../../core/rules.ts';
+import { isValidTrainScheduleEntryKey } from '../../core/codecs.ts';
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -135,17 +136,20 @@ export function attachTrainIdentitiesToSchedule(
     const network = typeof train.network === 'string' && train.network.trim()
       ? train.network.trim()
       : String(defaultNetwork || '').trim();
+    const variantSuffix = /#[1-9]\d*$/.exec(sourceKey)?.[0] ?? '';
+    const fallbackName = variantSuffix ? sourceKey.slice(0, -variantSuffix.length) : sourceKey;
     const name = typeof train.name === 'string' && train.name.trim()
       ? train.name
-      : (defaultNetwork ? sourceKey : '');
+      : (defaultNetwork ? fallbackName : '');
     const id = createTrainId(network, name);
+    const entryKey = variantSuffix ? `${id}${variantSuffix}` : id;
     if (train.id !== undefined && train.id !== id) {
       throw new Error(`车次 ${sourceKey} 的 id 与 network/name 不一致`);
     }
-    if (train.id !== undefined && sourceKey !== id) {
+    if (train.id !== undefined && !isValidTrainScheduleEntryKey(sourceKey, id)) {
       throw new Error(`车次字典 key 与 id 不一致: ${sourceKey}`);
     }
-    return [id, { ...train, id, name, network }];
+    return [entryKey, { ...train, id, name, network }];
   });
   return Object.fromEntries(entries);
 }

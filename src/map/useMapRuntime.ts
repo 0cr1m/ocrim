@@ -18,7 +18,7 @@ import type { OLMap } from './OpenLayersMap.ts';
 import type { RuntimeConfig } from './config/runtimeConfig.ts';
 import type { Coord2D } from '../../core/index.ts';
 import type { ColorLegendEntry, MapFeatureAction } from './ports.ts';
-import type { DataManifest, TrainLoadingState } from '../data/contracts.ts';
+import type { DataManifest, TrainLoadingState, TrainScheduleCalendarInfo } from '../data/contracts.ts';
 
 type RuntimeJsonConfig = RuntimeConfig & { colorScheme: string };
 
@@ -32,6 +32,7 @@ interface RuntimeServiceSlot<T> {
 interface UseMapRuntimeParams {
   onMapReady?: () => void;
   onTrainLoadingState?: (state: TrainLoadingState) => void;
+  onTrainScheduleChanged?: (calendar: TrainScheduleCalendarInfo) => void;
   playbackEnvironment?: PlaybackEnvironment;
   createDataLoader: DataSourceFactory;
   configService: RuntimeServiceSlot<MapStyleFactory>;
@@ -239,6 +240,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
   const {
     prepareInitialColorScheme,
     switchColorScheme,
+    refreshTrainDependentColorSchemes,
     disposeColorSchemeRuntime,
   } = createColorSchemeRuntime({
     getSignal,
@@ -264,9 +266,10 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     jsonConfig,
     isMobile,
   });
-  const { initializeDataPipeline, retryTrainsRuntime } = createDataPipelineRuntime({
+  const { initializeDataPipeline, retryTrainsRuntime, switchTrainDate } = createDataPipelineRuntime({
     ...(params.onMapReady ? { onMapReady: params.onMapReady } : {}),
     ...(params.onTrainLoadingState ? { onTrainLoadingState: params.onTrainLoadingState } : {}),
+    ...(params.onTrainScheduleChanged ? { onTrainScheduleChanged: params.onTrainScheduleChanged } : {}),
     getSignal,
     createDataLoader,
     dataLoaderService,
@@ -284,6 +287,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     initializeLayerRuntimeState,
     mountStyleLayers,
     prepareInitialColorScheme,
+    refreshTrainDependentColorSchemes,
     startTrainLayerTicker,
   });
 
@@ -382,6 +386,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     cancelRuntimeWork,
     bootstrapRuntime,
     retryTrainsRuntime,
+    switchTrainDate,
     retryBootstrapRuntime,
     teardownRuntime,
     switchColorScheme,

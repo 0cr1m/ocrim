@@ -61,14 +61,16 @@ export async function runDownloadCRLltskb(options: LltskbDownloadOptions): Promi
     if (staging) await downloadLltskbArchive(archive, options.transport ?? crSourceTransport);
     const archiveOrigin = staging ? '下载的' : '缓存的';
     console.log(`路路通：正在从${archiveOrigin} an.db 提取 ${trainDate} 的时刻表。`);
-    const { schedule, stations, stationEntries } = readLltskbArchive(archive, trainDate);
+    const { schedule, stations, stationEntries, selectedTrainCount } = readLltskbArchive(archive, trainDate);
     if (staging) fs.renameSync(archive, cache);
     writeDownloadJsonAtomic(path.join(root, `${trainDate.replaceAll('-', '')}.json`), schedule, true);
     writeDownloadJsonAtomic(path.join(root, 'station_name.json'), stationEntries, true);
     writeDownloadJsonAtomic(path.join(directory, 'station_info.json'), stations, true);
     writeDownloadJsonAtomic(path.join(directory, 'train_schedule_CR.json'), schedule, true);
     mergeSchedule(directory, trainDate);
-    console.log(`路路通：${trainDate} 共 ${Object.keys(schedule).length} 个车次，车站资料 ${stationEntries.length} 条。`);
+    const totalEntries = Object.keys(schedule).length;
+    const variantSuffix = totalEntries > selectedTrainCount ? `（含多日期版本共 ${totalEntries} 条）` : '';
+    console.log(`路路通：${trainDate} 共 ${selectedTrainCount} 个车次${variantSuffix}，车站资料 ${stationEntries.length} 条。`);
   } finally {
     if (staging) fs.rmSync(staging, { recursive: true, force: true });
   }

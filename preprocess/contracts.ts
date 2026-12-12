@@ -3,6 +3,7 @@ import type { ShortestPathResult } from '../core/index.ts';
 
 /** GTFS 和 RailGo 转换后的时刻表，停站时刻为绝对分钟。 */
 export interface CrSourceTrain {
+  name?: string;
   stops: Array<{ station: string; stationTelecode: string; arrive: number; leave: number }>;
   gtfsTripId?: string;
   railgoCode?: string;

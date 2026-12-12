@@ -38,7 +38,11 @@ export function createCoreFromOsmBytes(bytes: Uint8Array, assetPath: string): Co
   return expose(createRailFromBytes(bytes, assetPath));
 }
 
-export type ReplaceTrainsAsyncOptions = Partial<CooperativeOptions> & { warnLog?: (message: string) => void };
+export type ReplaceTrainsAsyncOptions = Partial<CooperativeOptions> & {
+  warnLog?: (message: string) => void;
+  /** 目标开行日期（YYYY-MM-DD）；含开行日历时按该日筛选，缺省使用 defaultDate。 */
+  date?: string;
+};
 
 /**
  * 协作式原子替换或清空；输入须在 Promise 完成前保持稳定。

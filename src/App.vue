@@ -347,8 +347,9 @@ const searchPanelActions = useSearchPanelModel({
   cancelArrivalTime,
 });
 
-/** 车次原子替换不会改变 Core 身份；显式订阅就绪状态以刷新站点摘要与拼音。 */
+/** 车次原子替换不会改变 Core 身份；显式订阅就绪状态与版本号以刷新站点摘要、搜索建议与统计。 */
 const getSuggestionCore = () => {
+  void trainsRevision.value;
   if (!trainsReady.value) {
     const core = coreService.get();
     return core ? { rail: core.rail, trains: null } : null;
@@ -404,7 +405,13 @@ function handleMapAction(
 const {
   colorLegendEntries: activeColorLegendEntries,
   showLayerPicker,
+  showDatePicker,
   isSwitchingColorScheme,
+  isSwitchingTrainDate,
+  activeTrainDate,
+  defaultTrainDate,
+  availableTrainDates,
+  trainsRevision,
   loadingOverlayRef,
   showInitialLoadingSources,
   syntheticData,
@@ -419,7 +426,10 @@ const {
   globalLoadingDismissLabel,
   toggleLayerPicker,
   closeLayerPicker,
+  toggleDatePicker,
+  closeDatePicker,
   selectColorScheme,
+  selectTrainDate,
   retryRuntime,
   dismissUpdatePrompt,
   handleLoadingUpdateAction,
@@ -439,9 +449,20 @@ const {
   isMobile,
   handleMapAction,
   setInfoText,
+  onBeforeTrainDateSwitch: () => {
+    cancelArrivalTime();
+    dismissArrivalTime();
+  },
+  onTrainDateSwitched: () => {
+    disableSearchModalRestore();
+    clearInfo();
+  },
 });
 
-const statisticsTrains = computed(() => trainsReady.value ? coreService.get()?.trains ?? null : null);
+const statisticsTrains = computed(() => {
+  void trainsRevision.value;
+  return trainsReady.value ? coreService.get()?.trains ?? null : null;
+});
 const trainServiceFilterGroups = computed(() => getTrainServiceFilterGroups(statisticsTrains.value?.trainsMap.values()));
 
 const {
@@ -517,7 +538,12 @@ const layerControlsViewModel = computed(() => ({
   locationMode: locationMode.value,
   locationActionLabel: locationActionLabel.value,
   showLayerPicker: showLayerPicker.value,
+  showDatePicker: showDatePicker.value,
   isSwitchingColorScheme: isSwitchingColorScheme.value,
+  isSwitchingTrainDate: isSwitchingTrainDate.value,
+  activeTrainDate: activeTrainDate.value,
+  defaultTrainDate: defaultTrainDate.value,
+  availableTrainDates: availableTrainDates.value,
   currentColorSchemeLabel: currentColorSchemeOption.value.label,
   colorSchemeOptions: COLOR_SCHEME_OPTIONS,
   colorScheme: jsonConfig.value.colorScheme,
@@ -527,7 +553,10 @@ const layerControlsViewModel = computed(() => ({
   toggleLocateVisibility,
   toggleLayerPicker,
   closeLayerPicker,
+  toggleDatePicker,
+  closeDatePicker,
   selectColorScheme,
+  selectTrainDate,
   toggleTrainLayerVisibility,
   toggleColorLegend,
   toggleBridgeAndTunnel,
@@ -536,7 +565,7 @@ const layerControlsViewModel = computed(() => ({
 
 // 查询会先缩放地图再更新 Vue 界面；等控件恢复可见后，重新避让其实际边界。
 watch([
-  info, searchSession.showSearchModal, isMobile, panelHeight, showLayerPicker, showColorLegend,
+  info, searchSession.showSearchModal, isMobile, panelHeight, showLayerPicker, showDatePicker, showColorLegend,
   () => quickActionStates.value.train,
 ], () => mapService.get()?.refreshTextLabels(), { flush: 'post' });
 

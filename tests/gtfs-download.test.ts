@@ -98,6 +98,43 @@ test('GTFS handles weekly calendars, removal/addition exceptions and rejects una
   assert.throws(() => parse(root, zip, '2026-11-01'), /没有 2026-11-01/);
 });
 
+test('GTFS preserves other-date trains and disjoint multi-variant trips while rejecting same-date duplicates', (t) => {
+  const root = temp(t);
+  const zip = archive({
+    'trips.txt': [
+      'trip_id,trip_short_name,service_id',
+      `${baseTrain.code},G1,S1`,
+      'g1-after-change,G1,S2',
+      'g3-other-day,G3,S2',
+    ].join('\n') + '\n',
+    'calendar_dates.txt': [
+      'service_id,date,exception_type',
+      'S1,20261014,1',
+      'S2,20261016,1',
+    ].join('\n') + '\n',
+    'stop_times.txt': [
+      csv['stop_times.txt'].trim(),
+      'g1-after-change,1,AAA,07:00:00,07:00:00',
+      'g1-after-change,2,CCC,12:00:00,12:00:00',
+      'g3-other-day,1,BBB,09:00:00,09:00:00',
+      'g3-other-day,2,CCC,10:00:00,10:00:00',
+    ].join('\n') + '\n',
+  });
+  const parsed = parse(root, zip, '2026-10-14');
+  assert.equal(parsed.selectedTrainCount, 1);
+  assert.deepEqual(Object.keys(parsed.schedule).sort(), ['G1', 'G1#2', 'G3']);
+  assert.deepEqual(parsed.schedule.G1!.rundays, ['20261014']);
+  assert.deepEqual(parsed.schedule['G1#2']!.rundays, ['20261016']);
+  assert.equal(parsed.schedule['G1#2']!.name, 'G1');
+  assert.deepEqual(parsed.schedule.G3!.rundays, ['20261016']);
+
+  const duplicateSameDay = archive({
+    'trips.txt': `${csv['trips.txt']}dup-g1,G1,S1\n`,
+    'stop_times.txt': `${csv['stop_times.txt']}dup-g1,1,AAA,07:00:00,07:00:00\ndup-g1,2,BBB,10:00:00,10:00:00\n`,
+  });
+  assert.throws(() => parse(root, duplicateSameDay, '2026-10-14'), /20261014 有重复车次名：G1/);
+});
+
 test('GTFS preserves long journeys, valid overnight stops, seconds, and diagnoses the shared-day midnight bug', (t) => {
   const root = temp(t);
   for (const [arrival, departure] of [['47:59:00', '24:05:00'], ['23:59:00', '24:05:00']] as const) {

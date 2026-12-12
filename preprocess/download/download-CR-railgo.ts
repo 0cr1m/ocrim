@@ -70,11 +70,12 @@ function readStops(value: unknown, train: string): CrSourceTrain['stops'] {
   });
 }
 
-/** 只读已生成快照，校验开行日与时刻，重复车次警告并保留首条；GCJ-02 route 留在原始 SQLite。 */
+/** 只读已生成快照，保留全部开行日与不重叠多版本时刻，同日重复车次警告并保留首条；GCJ-02 route 留在原始 SQLite。 */
 export function readRailgoDatabase(databasePath: string, trainDate: string): {
   schedule: Record<string, CrSourceTrain>;
   stations: Record<string, CrSourceStation>;
   totalTrainCount: number;
+  selectedTrainCount: number;
   skippedTrains: Array<{ code: string; number: string; reason: string }>;
   missingStationInfo: string[];
 } {
@@ -85,18 +86,21 @@ export function readRailgoDatabase(databasePath: string, trainDate: string): {
     const schedule: Record<string, CrSourceTrain> = Object.create(null);
     const stations: Record<string, CrSourceStation> = Object.create(null);
     let totalTrainCount = 0;
+    let selectedTrainCount = 0;
     const skippedTrains: Array<{ code: string; number: string; reason: string }> = [];
+    const claimedDatesByName = new Map<string, Set<string>>();
+    const variantsByName = new Map<string, CrSourceTrain[]>();
     // Node 22 较早版本的 SQLite 迭代器在 GC 后可能失效，使用同步 all() 兼容项目支持的版本。
     const trainQuery = database.prepare('SELECT code, number, numberFull, type, car, carOwner, runner, bureauName, timetable, rundays FROM trains ORDER BY code');
     for (const row of trainQuery.all()) {
       totalTrainCount += 1;
       const number = readText(row.number, 'number', true);
-      const rundays = readArray(row.rundays, `${number}.rundays`).map((day) => {
+      const rundays = [...new Set(readArray(row.rundays, `${number}.rundays`).map((day) => {
         if (typeof day !== 'string' || !/^\d{8}$/.test(day)) throw new Error(`RailGo ${number}.rundays 日期无效。`);
         validateTrainDate(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`);
         return day;
-      });
-      if (!rundays.includes(compactDate)) continue;
+      }))].sort();
+      if (rundays.length === 0) continue;
       const stops = readStops(row.timetable, number);
       if (stops.length < 2) {
         skippedTrains.push({ code: readText(row.code, `${number}.code`, true), number, reason: '不足两个停站' });
@@ -105,19 +109,46 @@ export function readRailgoDatabase(databasePath: string, trainDate: string): {
       const names = readArray(row.numberFull, `${number}.numberFull`).map((name) => readText(name, `${number}.numberFull`, true));
       if (names.length === 0 || new Set(names).size !== names.length) throw new Error(`RailGo ${number}.numberFull 为空或重复。`);
       const name = names.join('/');
-      if (Object.hasOwn(schedule, name)) {
+      const claimed = claimedDatesByName.get(name) ?? new Set<string>();
+      const effectiveRundays = rundays.filter((day) => !claimed.has(day));
+      if (effectiveRundays.length < rundays.length && rundays.includes(compactDate) && claimed.has(compactDate)) {
         console.warn(`RailGo 警告：${trainDate} 有重复车次：${name}，保留首条记录，跳过后续记录。`);
-        continue;
       }
+      if (effectiveRundays.length === 0) continue;
+      for (const day of effectiveRundays) claimed.add(day);
+      claimedDatesByName.set(name, claimed);
+      if (effectiveRundays.includes(compactDate)) selectedTrainCount += 1;
+
       const car = readText(row.car, `${name}.car`);
-      schedule[name] = { stops, railgoCode: readText(row.code, `${name}.code`, true), numberFull: names, rundays };
-      if (car) { schedule[name].type = car; schedule[name].car = car; }
+      const train: CrSourceTrain = {
+        stops,
+        railgoCode: readText(row.code, `${name}.code`, true),
+        numberFull: names,
+        rundays: effectiveRundays,
+      };
+      if (car) { train.type = car; train.car = car; }
       for (const [source, destination] of [['carOwner', 'carOwner'], ['runner', 'runner'], ['bureauName', 'bureauName'], ['type', 'serviceType']] as const) {
         const text = readText(row[source], `${name}.${source}`);
-        if (text) schedule[name][destination] = text;
+        if (text) train[destination] = text;
       }
+      const variants = variantsByName.get(name) ?? [];
+      variants.push(train);
+      variantsByName.set(name, variants);
     }
-    if (Object.keys(schedule).length === 0) throw new Error(`RailGo 数据库中没有 ${trainDate} 开行的有效车次。`);
+    if (selectedTrainCount === 0) throw new Error(`RailGo 数据库中没有 ${trainDate} 开行的有效车次。`);
+    for (const [name, variants] of variantsByName) {
+      const defaultIndex = variants.findIndex((variant) => variant.rundays.includes(compactDate));
+      const ordered = defaultIndex > 0
+        ? [variants[defaultIndex]!, ...variants.slice(0, defaultIndex), ...variants.slice(defaultIndex + 1)]
+        : variants;
+      ordered.forEach((variant, index) => {
+        if (index === 0) {
+          schedule[name] = variant;
+        } else {
+          schedule[`${name}#${index + 1}`] = { ...variant, name };
+        }
+      });
+    }
     const usedStationCodes = new Map<string, Set<string>>();
     for (const train of Object.values(schedule)) {
       for (const stop of train.stops) {
@@ -145,7 +176,7 @@ export function readRailgoDatabase(databasePath: string, trainDate: string): {
       missingStationInfo.push(name);
       stations[name] = { telecode: [...codes][0]!, pinyin: '', pinyin_short: '', cityName: '' };
     }
-    return { schedule, stations, totalTrainCount, skippedTrains, missingStationInfo };
+    return { schedule, stations, totalTrainCount, selectedTrainCount, skippedTrains, missingStationInfo };
   } finally { database.close(); }
 }
 
@@ -155,10 +186,10 @@ export async function runDownloadCRRailgo(options: RailgoDownloadOptions): Promi
   const directory = path.resolve(options.directory);
   const source = await prepareCrSource(directory, 'railgo', options.refresh ?? false, options.transport ?? crSourceTransport);
   try {
-    const { schedule, stations, ...diagnostics } = readRailgoDatabase(source.file, trainDate);
+    const { schedule, stations, selectedTrainCount, ...diagnostics } = readRailgoDatabase(source.file, trainDate);
     const metadata = {
       ...source.metadata, ...diagnostics, convertedAt: new Date().toISOString(),
-      trainScheduleDate: trainDate, selectedTrainCount: Object.keys(schedule).length,
+      trainScheduleDate: trainDate, selectedTrainCount, totalScheduleEntries: Object.keys(schedule).length,
     };
     source.commit();
     writeDownloadJsonAtomic(path.join(directory, 'railgo', `${trainDate}.json`), { metadata, trains: schedule }, true);

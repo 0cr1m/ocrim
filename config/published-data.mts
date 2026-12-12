@@ -27,6 +27,12 @@ export function publishedDataPlugin(): Plugin {
       const { local, published } = resolveRepositoryPaths(config.root);
       const base = config.base;
       const prefix = `${base}data/`;
+      const relativeCacheDir = normalizePath(path.relative(config.root, config.cacheDir));
+      const viteDepsUrlPrefix = relativeCacheDir
+        && !relativeCacheDir.startsWith('..')
+        && !path.isAbsolute(relativeCacheDir)
+        ? `${path.posix.normalize(`/${relativeCacheDir}/deps`)}/`
+        : null;
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split('?', 1)[0] || '';
         if (!pathname.startsWith(base)) return next();
@@ -37,10 +43,12 @@ export function publishedDataPlugin(): Plugin {
           if (!pathname.startsWith(prefix)) return next();
           response.statusCode = 400; response.end(); return;
         }
-        // 先在 URL 层拒绝私有目录，避免静态请求依赖平台的绝对路径匹配。
+        // 先在 URL 层拒绝私有目录，避免静态请求依赖平台的绝对路径匹配；
+        // 仅放行 Vite 开发态预构建依赖目录，由后续 transformMiddleware 与 fs.deny 继续约束。
         const projectPath = path.posix.normalize(`/${relativeUrl.replaceAll('\\', '/')}`);
         const topDirectory = projectPath.split('/', 2)[1]?.toLowerCase();
         if (topDirectory && privateDirectories.includes(topDirectory)) {
+          if (viteDepsUrlPrefix && projectPath.startsWith(viteDepsUrlPrefix)) return next();
           response.statusCode = 403; response.end(); return;
         }
         if (!pathname.startsWith(prefix)) return next();

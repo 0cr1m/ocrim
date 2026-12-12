@@ -136,3 +136,37 @@ test('lltskb filters service dates before stripping suffixes and warns on same-d
   assert.deepEqual(fs.readFileSync(path.join(directory, 'lltskb/an.db')), bytes);
   assert.ok(!fs.readdirSync(path.join(directory, 'lltskb')).some((file) => file.startsWith('.download-')));
 });
+
+test('lltskb materializes multi-date rundays and emits #2 variant when timetable changes within the window', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrim-lltskb-multidate-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(directory, 'train_schedule_TR.json'), '{}');
+
+  const stopsBefore = Buffer.from([0, 0, 8, 0, 0, 0, 0, 0, 1, 9, 0, 0, 0, 0]);
+  const stopsAfter = Buffer.from([0, 0, 8, 30, 0, 0, 0, 0, 1, 9, 45, 0, 0, 0]);
+  const bytes = zipFiles([
+    ['T0.dat', Buffer.concat([
+      timetableRecord(0, 20261014, 20261015, stopsBefore),
+      timetableRecord(1, 20261016, 20261018, stopsAfter),
+    ])],
+    ['s.i', encodeIndex(['甲站', '乙站'])],
+    ['t.i', encodeIndex(['G13', 'G13B'])],
+    ['t.rule', ''],
+    ['jlb.dat', Buffer.alloc(4)],
+    ['station_name.js', "var station_names = '@jz|甲站|AAA|jiazhan|jz|0||甲市@yz|乙站|BBB|yizhan|yz|1||乙市';"],
+  ]);
+
+  await runDownloadCRLltskb({
+    directory,
+    trainDate: '2026-10-14',
+    transport: {
+      download: async (_url, destination) => { fs.writeFileSync(destination, bytes); },
+    },
+  });
+  const merged = JSON.parse(fs.readFileSync(path.join(directory, 'trains-0.json'), 'utf8'));
+  assert.equal(merged['CR:G13'].id, 'CR:G13');
+  assert.deepEqual(merged['CR:G13'].rundays, ['20261014', '20261015']);
+  assert.equal(merged['CR:G13#2'].id, 'CR:G13');
+  assert.equal(merged['CR:G13#2'].name, 'G13');
+  assert.deepEqual(merged['CR:G13#2'].rundays, ['20261016', '20261017', '20261018']);
+});

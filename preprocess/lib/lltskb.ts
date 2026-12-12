@@ -3,10 +3,13 @@ import { validateTrainDate } from './pipeline-options.ts';
 import { readZipMembers } from './zip-members.ts';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const LLTSKB_WINDOW_DAYS_BEFORE = 15;
+const LLTSKB_WINDOW_DAYS_AFTER = 60;
 
 interface LltskbStop { station: string; arrive: string; leave: string }
-interface LltskbTrain { stops: LltskbStop[]; type?: string }
+interface LltskbTrain { name?: string; stops: LltskbStop[]; type?: string; rundays: string[] }
 interface RunRule { period: number; mask: number }
+interface ParsedLltskbRecord { sourceName: string; stops: LltskbStop[]; activeOrdinals: number[] }
 interface JlbRecord { startDate: number; endDate: number; name: string }
 type JlbIndex = Map<string, JlbRecord[]>;
 type StationNameEntry = Record<string, string>;
@@ -231,14 +234,19 @@ function buildStationInfoMap(stationEntries: StationNameEntry[]): Record<string,
 }
 
 
+function ordinalToCompactDate(ordinal: number): string {
+  return new Date(ordinal * MS_PER_DAY).toISOString().slice(0, 10).replaceAll('-', '');
+}
+
 function parseTimetable(
   buf: Buffer,
   trainNames: string[],
   stationNames: string[],
   rules: RunRule[],
-  ordinal: number,
-): Array<[string, LltskbStop[]]> {
-  const trains: Array<[string, LltskbStop[]]> = [];
+  windowStartOrdinal: number,
+  windowEndOrdinal: number,
+): ParsedLltskbRecord[] {
+  const trains: ParsedLltskbRecord[] = [];
   for (let offset = 0; offset + 17 <= buf.length;) {
     const trainIndex = readIndex(buf, offset);
     const start = dateNumberToOrdinal(readDateNumber(buf, offset + 5));
@@ -248,19 +256,27 @@ function parseTimetable(
     offset += 17;
     const next = offset + count * 7;
     if (next > buf.length) throw new Error('路路通时刻表停站记录不完整。');
-    if (ordinal >= start && ordinal <= end && runsByRule(rule, ordinal - start)) {
-      const stops: LltskbStop[] = [];
-      for (let position = offset; position < next; position += 7) {
-        const stationIndex = readIndex(buf, position);
-        const arrive = buf.readUInt8(position + 2) * 60 + buf.readUInt8(position + 3);
-        const leave = (arrive + buf.readUInt8(position + 4)) % 1440;
-        stops.push({
-          station: stationNames[stationIndex] || String(stationIndex),
-          arrive: formatTime(arrive),
-          leave: formatTime(leave),
-        });
+    const effectiveStart = Math.max(windowStartOrdinal, start);
+    const effectiveEnd = Math.min(windowEndOrdinal, end);
+    if (Number.isFinite(effectiveStart) && Number.isFinite(effectiveEnd) && effectiveStart <= effectiveEnd) {
+      const activeOrdinals: number[] = [];
+      for (let day = effectiveStart; day <= effectiveEnd; day += 1) {
+        if (runsByRule(rule, day - start)) activeOrdinals.push(day);
       }
-      trains.push([trainNames[trainIndex] || String(trainIndex), stops]);
+      if (activeOrdinals.length > 0) {
+        const stops: LltskbStop[] = [];
+        for (let position = offset; position < next; position += 7) {
+          const stationIndex = readIndex(buf, position);
+          const arrive = buf.readUInt8(position + 2) * 60 + buf.readUInt8(position + 3);
+          const leave = (arrive + buf.readUInt8(position + 4)) % 1440;
+          stops.push({
+            station: stationNames[stationIndex] || String(stationIndex),
+            arrive: formatTime(arrive),
+            leave: formatTime(leave),
+          });
+        }
+        trains.push({ sourceName: trainNames[trainIndex] || String(trainIndex), stops, activeOrdinals });
+      }
     }
     offset = next;
   }
@@ -346,11 +362,12 @@ function normalizeTrainType(type: string): string {
 const TRAIN_MEMBERS = Array.from({ length: 20 }, (_, index) => `t${index}.dat`);
 const MEMBERS = new Set([...TRAIN_MEMBERS, 's.i', 't.i', 't.rule', 'jlb.dat', 'station_name.js']);
 
-/** 复用原有路路通站名、开行规则和交路解析，生成所选发车日的时刻表。 */
+/** 复用原有路路通站名、开行规则和交路解析，生成覆盖基准日前后的多日时刻表。 */
 export function readLltskbArchive(file: string, trainDate: string): {
   schedule: Record<string, LltskbTrain>;
   stations: Record<string, StationNameEntry>;
   stationEntries: StationNameEntry[];
+  selectedTrainCount: number;
 } {
   const date = new Date(`${validateTrainDate(trainDate)}T00:00:00Z`);
   const members = readZipMembers(file, '路路通', (name) => {
@@ -367,29 +384,102 @@ export function readLltskbArchive(file: string, trainDate: string): {
   const rules = ruleFile ? parseRules(ruleFile) : [];
   const jlbFile = members.get('jlb.dat');
   const jlbIndex = jlbFile ? parseJlbIndex(jlbFile) : undefined;
-  const ordinal = date.getTime() / MS_PER_DAY;
-  const dateNumber = Number(trainDate.replaceAll('-', ''));
-  const schedule: Record<string, LltskbTrain> = Object.create(null);
-  const selectedNames = new Map<string, { sourceName: string; suffix: string }>();
+  const targetOrdinal = date.getTime() / MS_PER_DAY;
+  const windowStartOrdinal = targetOrdinal - LLTSKB_WINDOW_DAYS_BEFORE;
+  const windowEndOrdinal = targetOrdinal + LLTSKB_WINDOW_DAYS_AFTER;
+  const compactTargetDate = trainDate.replaceAll('-', '');
+
+  type DailySelection = { sourceName: string; suffix: string; stops: LltskbStop[]; type?: string };
+  const byTrainByDay = new Map<string, Map<number, DailySelection>>();
   for (const member of TRAIN_MEMBERS) {
     const bytes = members.get(member);
     if (!bytes) continue;
-    for (const [name, stops] of parseTimetable(bytes, trainNames, stationNames, rules, ordinal)) {
-      const suffix = /\d([B-Y])$/.exec(name)?.[1] ?? '';
-      const trainNumber = expandAbbreviatedTrainName(name.slice(0, name.length - suffix.length));
-      const selected = selectedNames.get(trainNumber);
-      if (selected && selected.suffix !== suffix) {
-        console.warn(`路路通警告：${trainDate} 的 ${trainNumber} 有多个后缀版本，保留 ${selected.sourceName}，跳过 ${name}。`);
-        continue;
+    for (const record of parseTimetable(bytes, trainNames, stationNames, rules, windowStartOrdinal, windowEndOrdinal)) {
+      const suffix = /\d([B-Y])$/.exec(record.sourceName)?.[1] ?? '';
+      const trainNumber = expandAbbreviatedTrainName(record.sourceName.slice(0, record.sourceName.length - suffix.length));
+      let perDay = byTrainByDay.get(trainNumber);
+      if (!perDay) {
+        perDay = new Map();
+        byTrainByDay.set(trainNumber, perDay);
       }
-      selectedNames.set(trainNumber, { sourceName: name, suffix });
-      const train: LltskbTrain = { stops };
-      if (jlbIndex?.size) train.type = normalizeTrainType(selectJlbRecord(name, dateNumber, jlbIndex)?.name ?? '');
-      schedule[trainNumber] = train;
+      for (const dayOrdinal of record.activeOrdinals) {
+        const existing = perDay.get(dayOrdinal);
+        if (existing && existing.suffix !== suffix) {
+          if (dayOrdinal === targetOrdinal) {
+            console.warn(`路路通警告：${trainDate} 的 ${trainNumber} 有多个后缀版本，保留 ${existing.sourceName}，跳过 ${record.sourceName}。`);
+          }
+          continue;
+        }
+        const selection: DailySelection = {
+          sourceName: record.sourceName,
+          suffix,
+          stops: record.stops,
+        };
+        if (jlbIndex?.size) {
+          const dayNumber = Number(ordinalToCompactDate(dayOrdinal));
+          selection.type = normalizeTrainType(selectJlbRecord(record.sourceName, dayNumber, jlbIndex)?.name ?? '');
+        }
+        perDay.set(dayOrdinal, selection);
+      }
     }
   }
-  if (Object.keys(schedule).length === 0) throw new Error(`路路通数据包中没有 ${trainDate} 开行的车次。`);
+
+  const schedule: Record<string, LltskbTrain> = Object.create(null);
+  let selectedTrainCount = 0;
+  for (const [trainNumber, perDay] of byTrainByDay) {
+    if (perDay.has(targetOrdinal)) selectedTrainCount += 1;
+    const grouped = new Map<string, {
+      stops: LltskbStop[];
+      rundays: string[];
+      targetType?: string;
+      fallbackType?: string;
+      hasJlbField: boolean;
+    }>();
+    const sortedDays = [...perDay.keys()].sort((a, b) => a - b);
+    for (const dayOrdinal of sortedDays) {
+      const selection = perDay.get(dayOrdinal)!;
+      // 按停站与时刻合并同车次方案，避免交路表 jlb.dat 在远期截止日后缺失车型导致全量车次翻倍拆分。
+      const signature = JSON.stringify(selection.stops);
+      let variant = grouped.get(signature);
+      if (!variant) {
+        variant = {
+          stops: selection.stops,
+          rundays: [],
+          hasJlbField: selection.type !== undefined,
+        };
+        grouped.set(signature, variant);
+      }
+      variant.rundays.push(ordinalToCompactDate(dayOrdinal));
+      if (selection.type !== undefined) {
+        variant.hasJlbField = true;
+        if (dayOrdinal === targetOrdinal) {
+          variant.targetType = selection.type;
+        } else if (selection.type && variant.fallbackType === undefined) {
+          variant.fallbackType = selection.type;
+        }
+      }
+    }
+    const variants: LltskbTrain[] = [...grouped.values()].map((variant) => {
+      const resolvedType = variant.targetType !== undefined
+        ? (variant.targetType || variant.fallbackType || '')
+        : (variant.fallbackType ?? (variant.hasJlbField ? '' : undefined));
+      return {
+        stops: variant.stops,
+        ...(resolvedType !== undefined ? { type: resolvedType } : {}),
+        rundays: variant.rundays,
+      };
+    });
+    const defaultIndex = variants.findIndex((variant) => variant.rundays.includes(compactTargetDate));
+    const ordered = defaultIndex > 0
+      ? [variants[defaultIndex]!, ...variants.slice(0, defaultIndex), ...variants.slice(defaultIndex + 1)]
+      : variants;
+    ordered.forEach((variant, index) => {
+      if (index === 0) schedule[trainNumber] = variant;
+      else schedule[`${trainNumber}#${index + 1}`] = { ...variant, name: trainNumber };
+    });
+  }
+  if (selectedTrainCount === 0) throw new Error(`路路通数据包中没有 ${trainDate} 开行的车次。`);
   const stationFile = members.get('station_name.js');
   const stationEntries = stationFile ? parseStationName(stationFile) : [];
-  return { schedule, stations: buildStationInfoMap(stationEntries), stationEntries };
+  return { schedule, stations: buildStationInfoMap(stationEntries), stationEntries, selectedTrainCount };
 }

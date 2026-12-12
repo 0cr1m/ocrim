@@ -7,7 +7,22 @@ import { PROJECTS_DIRECTORY, PUBLISHED_DIRECTORY } from '../../config/paths.mts'
 import { withTemporaryRailgoGeometry } from '../lib/temporary-railgo-geometry.ts';
 import { withRailgoTrainNumbers } from '../lib/railgo-train-numbers.ts';
 /** 阶段 5：阶段算法保留在本文件，通用 I/O、参数和数据契约共用。 */
-import { decodeTrainRoute, prepareTrainRoutes, encodeTrainRouteSegmentDictionary, getTrainRouteEncoding, TRAIN_ROUTE_PATH_ENCODING, encodeTrainRoutePaths, getOsmWayDefaultsEncoding, hasCanonicalOsmWayDefaults, encodeOsmWayDefaults, decodeOsmWayDefaults, OSM_WAY_DEFAULTS_ENCODING } from '../../core/codecs.ts';
+import {
+  decodeTrainRoute,
+  prepareTrainRoutes,
+  encodeTrainRouteSegmentDictionary,
+  getTrainRouteEncoding,
+  TRAIN_ROUTE_PATH_ENCODING,
+  encodeTrainRoutePaths,
+  getOsmWayDefaultsEncoding,
+  hasCanonicalOsmWayDefaults,
+  encodeOsmWayDefaults,
+  decodeOsmWayDefaults,
+  OSM_WAY_DEFAULTS_ENCODING,
+  encodeTrainServiceCalendar,
+  isValidTrainScheduleEntryKey,
+  prepareTrainServiceCalendar,
+} from '../../core/codecs.ts';
 
 import { createTrainId } from '../../core/rules.ts';
 
@@ -458,8 +473,9 @@ export function validatePublishedTrainSchedule(value: unknown): void {
     }
   }
   const ids = new Set<string>();
+  const serviceCalendar = prepareTrainServiceCalendar(value);
   for (const [trainId, train] of Object.entries(value)) {
-    if (trainId === 'metadata' || trainId === STATION_PINYIN_FIELD || trainId === 'routeSegments') continue;
+    if (trainId === 'metadata' || trainId === STATION_PINYIN_FIELD || trainId === 'routeSegments' || trainId === 'serviceCalendar') continue;
     if (!isRecord(train) || !Array.isArray(train.stops)) {
       throw new Error(`车次 ${trainId} 缺少 stops`);
     }
@@ -472,14 +488,17 @@ export function validatePublishedTrainSchedule(value: unknown): void {
     if (typeof train.network !== 'string' || !train.network.trim()) {
       throw new Error(`车次 ${trainId} 缺少非空 network`);
     }
-    if (trainId !== train.id) {
+    const allowsVariants = serviceCalendar !== null || train.rundays !== undefined || train.serviceDays !== undefined;
+    if (allowsVariants ? !isValidTrainScheduleEntryKey(trainId, train.id) : trainId !== train.id) {
       throw new Error(`车次 ${trainId} 的字典 key 与 id 不一致`);
     }
     if (createTrainId(train.network, train.name) !== train.id) {
       throw new Error(`车次 ${trainId} 的 id 与 network/name 不一致`);
     }
-    if (ids.has(train.id)) throw new Error(`trains.json 存在重复 id: ${train.id}`);
-    ids.add(train.id);
+    if (!allowsVariants) {
+      if (ids.has(train.id)) throw new Error(`trains.json 存在重复 id: ${train.id}`);
+      ids.add(train.id);
+    }
     train.stops.forEach((stop, index) => {
       if (!isRecord(stop) || typeof stop.stationId !== 'string' || !stop.stationId.trim()) {
         throw new Error(`车次 ${trainId} 第 ${index + 1} 个停靠点缺少 stationId`);
@@ -491,20 +510,50 @@ export function validatePublishedTrainSchedule(value: unknown): void {
   }
 }
 
+function splitValidationLayers(trainsData: PlainRecord): Array<{
+  layerInput: PlainRecord;
+  entryKeyByTrainId: Map<string, string>;
+}> {
+  const baseMetadata = getPlainMetadata(trainsData);
+  delete baseMetadata.serviceCalendarEncoding;
+  const sharedFields: PlainRecord = {
+    ...(Object.keys(baseMetadata).length > 0 ? { metadata: baseMetadata } : {}),
+    ...(Object.hasOwn(trainsData, 'routeSegments') ? { routeSegments: trainsData.routeSegments } : {}),
+    ...(Object.hasOwn(trainsData, STATION_PINYIN_FIELD) ? { [STATION_PINYIN_FIELD]: trainsData[STATION_PINYIN_FIELD] } : {}),
+  };
+  const layers: Array<{ layerInput: PlainRecord; entryKeyByTrainId: Map<string, string> }> = [];
+  for (const [entryKey, train] of Object.entries(trainsData)) {
+    if (entryKey === 'metadata' || entryKey === STATION_PINYIN_FIELD || entryKey === 'routeSegments' || entryKey === 'serviceCalendar') continue;
+    if (!isRecord(train) || !Array.isArray(train.stops) || typeof train.id !== 'string') continue;
+    let target = layers.find((layer) => !layer.entryKeyByTrainId.has(train.id as string));
+    if (!target) {
+      target = { layerInput: { ...sharedFields }, entryKeyByTrainId: new Map() };
+      layers.push(target);
+    }
+    target.layerInput[train.id] = train;
+    target.entryKeyByTrainId.set(train.id, entryKey);
+  }
+  if (layers.length === 0) {
+    return [{ layerInput: { ...sharedFields }, entryKeyByTrainId: new Map() }];
+  }
+  return layers;
+}
+
 /**
  * 功能：在发布提交前校验原始路径形状、共同运行时、时刻、引用与必要运行几何。
  * 输入：已完成身份校验的铁路与车次发布对象。
- * 输出：本次校验使用的铁路与车次运行时，供编码后的再次校验复用铁路数据。
+ * 输出：本次校验使用的铁路与全量分层车次运行时，供编码后的再次校验复用铁路数据。
  * 边界与异常：异常按车次定位并抛错；不同站且不同坐标区间要求正运行几何，
  * 同站/同坐标允许退化路径；空车次表允许发布，不执行完整路径拓扑审计。
  * 副作用：规范化生成临时运行时，复用运行时时替换其 trains；不修改发布输入或写入文件。
  */
-async function validatePublishedDataBundle(
+export async function validatePublishedDataBundle(
   osmData: ProcessData5,
   trainsData: PlainRecord,
   existingCore?: CoreRuntime,
-): Promise<{ core: CoreRuntime; trains: TrainsCore }> {
+): Promise<{ core: CoreRuntime; trainsByEntryKey: Map<string, ReturnType<TrainsCore['trainsMap']['get']> & object> }> {
   const reader = prepareTrainRoutes(trainsData);
+  const serviceCalendar = prepareTrainServiceCalendar(trainsData);
   // 先检查原始路径形状，避免规范化复制时仅给出缺少 map/迭代器的 TypeError。
   for (const [trainId, train] of Object.entries(trainsData)) {
     if (!isRecord(train) || !Array.isArray(train.stops)) continue;
@@ -519,7 +568,6 @@ async function validatePublishedDataBundle(
     }
   }
   const core = existingCore || createCoreFromOsmData(osmData);
-  const trains = await replaceTrainsAsync(core, trainsData as RawTrainScheduleMap);
   const positiveRunGeometryByWay = new Map<number, boolean>();
   /** 按运行时展开规则检查线路是否有正几何长度；结果只复用于本次发布校验。 */
   const hasPositiveRunGeometry = (wayId: number): boolean => {
@@ -545,35 +593,44 @@ async function validatePublishedDataBundle(
   for (const [id, way] of core.rail.waysMap) {
     if (!Number.isFinite(way.len) || way.len < 0) throw new Error(`线路 ${id} 的长度无效`);
   }
-  for (const train of trains.trainsMap.values()) {
-    for (const stop of train.stops) {
-      const station = core.rail.stationsById.get(stop.stationId);
-      if (!station || !Array.isArray(station.pos) || !station.pos.every(Number.isFinite)) {
-        throw new Error(`车次 ${train.id} 的停站 ${stop.stationId} 不在有效铁路图中`);
+  const trainsByEntryKey = new Map<string, NonNullable<ReturnType<TrainsCore['trainsMap']['get']>>>();
+  for (const { layerInput, entryKeyByTrainId } of splitValidationLayers(trainsData)) {
+    const trains = await replaceTrainsAsync(core, layerInput as RawTrainScheduleMap);
+    for (const [canonicalId, train] of trains.trainsMap) {
+      const entryKey = entryKeyByTrainId.get(canonicalId) ?? canonicalId;
+      trainsByEntryKey.set(entryKey, train);
+      for (const stop of train.stops) {
+        const station = core.rail.stationsById.get(stop.stationId);
+        if (!station || !Array.isArray(station.pos) || !station.pos.every(Number.isFinite)) {
+          throw new Error(`车次 ${train.id} 的停站 ${stop.stationId} 不在有效铁路图中`);
+        }
+        if (!Number.isFinite(stop.arrive) || !Number.isFinite(stop.leave)) {
+          throw new Error(`车次 ${train.id} 的停站 ${stop.stationId} 时间无效`);
+        }
       }
-      if (!Number.isFinite(stop.arrive) || !Number.isFinite(stop.leave)) {
-        throw new Error(`车次 ${train.id} 的停站 ${stop.stationId} 时间无效`);
-      }
-    }
-    const route = train.route;
-    // 形状与区间数已在复制前校验；规范化仅复制路径，运行时阶段只验证实际引用。
-    if (!route) throw new Error(`车次 ${train.id} 的路径区间与停站不一致`);
-    for (const [index, path] of route.paths.entries()) {
-      if (!path.every(([id, kind]) => kind < 2 ? core.rail.waysMap.has(id) : core.rail.nodesArray[id] !== undefined)) {
-        throw new Error(`车次 ${train.id} 的路径包含无效线路或节点引用`);
-      }
-      const fromStop = train.stops[index]!;
-      const toStop = train.stops[index + 1]!;
-      const fromPosition = core.rail.stationsById.get(fromStop.stationId)!.pos;
-      const toPosition = core.rail.stationsById.get(toStop.stationId)!.pos;
-      if (fromStop.stationId !== toStop.stationId
-        && (fromPosition[0] !== toPosition[0] || fromPosition[1] !== toPosition[1])
-        && !path.some(([id, kind]) => kind < 2 && hasPositiveRunGeometry(id))) {
-        throw new Error(`车次 ${train.id} 第 ${index + 1} 个区间缺少可运行的正长度线路: ${fromStop.stationId} -> ${toStop.stationId}`);
+      const route = train.route;
+      // 形状与区间数已在复制前校验；规范化仅复制路径，运行时阶段只验证实际引用。
+      if (!route) throw new Error(`车次 ${train.id} 的路径区间与停站不一致`);
+      for (const [index, path] of route.paths.entries()) {
+        if (!path.every(([id, kind]) => kind < 2 ? core.rail.waysMap.has(id) : core.rail.nodesArray[id] !== undefined)) {
+          throw new Error(`车次 ${train.id} 的路径包含无效线路或节点引用`);
+        }
+        const fromStop = train.stops[index]!;
+        const toStop = train.stops[index + 1]!;
+        const fromPosition = core.rail.stationsById.get(fromStop.stationId)!.pos;
+        const toPosition = core.rail.stationsById.get(toStop.stationId)!.pos;
+        if (fromStop.stationId !== toStop.stationId
+          && (fromPosition[0] !== toPosition[0] || fromPosition[1] !== toPosition[1])
+          && !path.some(([id, kind]) => kind < 2 && hasPositiveRunGeometry(id))) {
+          throw new Error(`车次 ${train.id} 第 ${index + 1} 个区间缺少可运行的正长度线路: ${fromStop.stationId} -> ${toStop.stationId}`);
+        }
       }
     }
   }
-  return { core, trains };
+  if (serviceCalendar) {
+    await replaceTrainsAsync(core, trainsData as RawTrainScheduleMap);
+  }
+  return { core, trainsByEntryKey };
 }
 
 /**
@@ -612,10 +669,13 @@ export function buildPackedPublishedTrainSchedule(trainData: PlainRecord): Plain
  * 输入：编码前和编码后分别创建的车次运行时；输出：无。
  * 副作用：无；车次缺失、区间或路径项变化时按车次定位并抛错。
  */
-function validateRouteEncodingRoundtrip(reference: TrainsCore, decoded: TrainsCore): void {
-  for (const [trainId, train] of reference.trainsMap) {
+function validateRouteEncodingRoundtrip(
+  reference: Map<string, NonNullable<ReturnType<TrainsCore['trainsMap']['get']>>>,
+  decoded: Map<string, NonNullable<ReturnType<TrainsCore['trainsMap']['get']>>>,
+): void {
+  for (const [trainId, train] of reference) {
     const sourcePaths = train.route?.paths;
-    const decodedRoute = decoded.trainsMap.get(trainId)?.route;
+    const decodedRoute = decoded.get(trainId)?.route;
     const decodedPaths = decodedRoute?.paths;
     if (!sourcePaths || !decodedPaths || sourcePaths.length !== decodedPaths.length
       || train.route?.dists.length !== decodedRoute?.dists.length
@@ -633,15 +693,16 @@ function validateRouteEncodingRoundtrip(reference: TrainsCore, decoded: TrainsCo
 
 /**
  * 功能：校验元组来源，再校验编码后正式 core 的引用、几何和路径往返结果。
- * 输入：铁路发布对象与已完成身份检查的原始车次对象；输出：独立的路径和距离字典发布对象。
+ * 输入：铁路发布对象与已完成身份检查的原始车次对象；输出：独立的路径、距离与开行日历字典发布对象。
  * 副作用：只创建临时运行时，不写文件或修改来源；返回后不再保留两次规范化的路径。
  * 边界与异常：任意校验失败直接抛错，压缩和发布提交尚未开始。
  */
-async function buildValidatedPackedTrainSchedule(osmData: ProcessData5, trainsData: PlainRecord): Promise<PlainRecord> {
+export async function buildValidatedPackedTrainSchedule(osmData: ProcessData5, trainsData: PlainRecord): Promise<PlainRecord> {
   const original = await validatePublishedDataBundle(osmData, trainsData);
-  const output = encodeTrainRouteSegmentDictionary(buildPackedPublishedTrainSchedule(trainsData));
+  const withCalendar = encodeTrainServiceCalendar(trainsData);
+  const output = encodeTrainRouteSegmentDictionary(buildPackedPublishedTrainSchedule(withCalendar));
   const roundtrip = await validatePublishedDataBundle(osmData, output, original.core);
-  validateRouteEncodingRoundtrip(original.trains, roundtrip.trains);
+  validateRouteEncodingRoundtrip(original.trainsByEntryKey, roundtrip.trainsByEntryKey);
   return output;
 }
 

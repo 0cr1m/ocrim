@@ -59,7 +59,7 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 | --- | --- |
 | `createCoreFromOsmData(data)` | 创建实例；非法数据抛出错误 |
 | `createCoreFromOsmBytes(bytes, assetPath)` | 从已解压的发布字节创建实例，避免中间对象重复复制 |
-| `replaceTrainsAsync(core, scheduleOrNull, { yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
+| `replaceTrainsAsync(core, scheduleOrNull, { date?, yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；多日时刻表按 `date`（默认 `serviceCalendar.defaultDate`）筛选当日开行车次并在视图暴露 `activeDate`/`availableDates`；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
 | `getTrainByReference(core, reference)` | 唯一 ID 优先；名称歧义或不存在返回 `null` |
 | `queryTrainsByStation(core, groups)` | 查询按顺序经过各站点组的车次；无匹配返回空数组 |
 | `queryTrainsByWayPoint(core, wayId, coordinate, { includeNeighbours? }?)` | 返回 `{ pointProjection, trains }`。坐标可为 `null`。启用合并且有并行轨道时，同时返回以当前路段为方向基准的 `trainsWithNeighbours`。 |
@@ -159,6 +159,15 @@ const service = classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTE
 | `decodeTrainRoute(route, data, contextLabel?)` | 显式读取路线与字典描述，重建独立的 `paths` 与 `dists` |
 | `collectTrainRouteDirections(route, data, wayCount, contextLabel?)` | 直接读取整数或字典路线，返回去重方向集合，不展开完整路径 |
 | `encodeTrainRouteSegmentDictionary(packedRoot)` | 将 `id-kind-v1` 时刻表压缩为共享 `[packedPath, dist]` 的站间字典 |
+| `TRAIN_SERVICE_CALENDAR_ENCODING` | 多日开行日期位图字典协议常量（`'date-bitmap-dictionary-v1'`） |
+| `isValidIsoDate(value)` | 校验 `YYYY-MM-DD` 公历日期字符串 |
+| `isValidTrainScheduleEntryKey(entryKey, canonicalId)` | 校验时刻表字典键是否等于规范车次 ID 或合法变体键（`canonicalId#N`） |
+| `encodeTrainServiceCalendar(trainSchedule, options?)` | 将车次 `rundays`/`serviceWeekdays` 编码为紧凑 `serviceCalendar` 与 `serviceDays` 索引，校验同车次多变体日期不重叠 |
+| `prepareTrainServiceCalendar(dataRoot)` | 一次校验并解析 `serviceCalendar`，返回只读日历描述或 `null` |
+| `isPatternActiveAtIndex(pattern, dateIndex)` | 按小端半字节十六进制位图判断指定日期下标是否开行 |
+| `isTrainActiveOnDate(serviceDays, calendar, dateIndex, contextLabel?)` | 校验车次的 `serviceDays` 索引并判断该车次在指定日期下标是否开行 |
+| `doPatternsOverlap(left, right)` | 检测两条开行日期位图是否存在同日重叠 |
+| `decodeServiceBitmapDates(pattern, dates)` | 将位图模式还原为对应开行日期列表 |
 | `OSM_HYBRID_MAGIC` | OSM 混合二进制容器魔数常量（`'OSMCOL01'`） |
 | `isOsmHybrid(bytes)` | 判断字节前缀是否以 `OSMCOL01` 开头 |
 | `encodeOsmHybrid(data)` | 将 OSM 发布对象编码为 `OSMCOL01` 混合二进制字节 |

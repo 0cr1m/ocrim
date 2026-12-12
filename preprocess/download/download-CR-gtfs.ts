@@ -39,7 +39,8 @@ export async function runDownloadCRGtfs(options: GtfsDownloadOptions): Promise<v
     const result = readGtfsArchive(gtfs.file, trainDate);
     const provenance = { source: 'ChinaRailwayGTFS', gtfs: gtfs.metadata,
       convertedAt: new Date().toISOString(), trainScheduleDate: trainDate,
-      totalTrainCount: result.totalTrainCount, selectedTrainCount: Object.keys(result.schedule).length,
+      totalTrainCount: result.totalTrainCount, selectedTrainCount: result.selectedTrainCount,
+      totalScheduleEntries: Object.keys(result.schedule).length,
       skippedTrains: result.skippedTrains, correctedArrivals: result.correctedArrivals };
     gtfs.commit();
     writeDownloadJsonAtomic(path.join(directory, 'gtfs', `${trainDate}.json`), { metadata: provenance, trains: result.schedule }, true);

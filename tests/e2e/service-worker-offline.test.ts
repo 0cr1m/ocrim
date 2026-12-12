@@ -17,7 +17,11 @@ import puppeteer, {
 } from 'puppeteer';
 import { DATA_MANIFEST_VERSION_STORAGE_KEY } from '../../src/platform/service-worker/updateDetection.ts';
 import { TRAIN_SERVICE_FILTER_OPTIONS } from '../../src/presentation/trainService.ts';
-import { isVersionedDataAssetPath } from '../../core/codecs.ts';
+import {
+  isTrainActiveOnDate,
+  isVersionedDataAssetPath,
+  prepareTrainServiceCalendar,
+} from '../../core/codecs.ts';
 
 const projectRoot = path.resolve(import.meta.dirname, '../..');
 const distDirectory = path.join(projectRoot, 'build/web');
@@ -57,18 +61,26 @@ interface TrainQuery {
  * 输入：已验证的离线数据路径。输出：车次 ID 和起终点名称。
  * 副作用：读取并解压列车文件；没有可查询车次时抛出断言。
  */
-function readTrainQuery(dataPaths: string[], preferReference = false): TrainQuery {
+function readTrainQuery(dataPaths: string[], preferReference = false, targetDate?: string): TrainQuery {
   const trainPath = dataPaths.find((file) => /^data\/trains\./.test(file));
   assert.ok(trainPath, '缺少列车数据资源');
   const value: unknown = JSON.parse(brotliDecompressSync(
     fs.readFileSync(path.join(distDirectory, trainPath)),
   ).toString());
   assert.ok(isRecord(value));
+  const serviceCalendar = prepareTrainServiceCalendar(value);
+  const selectedDate = targetDate ?? serviceCalendar?.defaultDate;
+  const selectedDateIndex = serviceCalendar && selectedDate
+    ? serviceCalendar.dateIndexByDate.get(selectedDate) ?? -1
+    : -1;
   let fallback: TrainQuery | undefined;
   for (const train of Object.values(value)) {
     if (!isRecord(train) || typeof train.id !== 'string' || typeof train.name !== 'string'
       || !Array.isArray(train.stops) || train.stops.length < 2 || !isRecord(train.route)
       || !Array.isArray(train.route.paths) || train.route.paths.length === 0) continue;
+    if (serviceCalendar && selectedDateIndex >= 0 && !isTrainActiveOnDate(train.serviceDays, serviceCalendar, selectedDateIndex)) {
+      continue;
+    }
     const first = train.stops[0];
     const last = train.stops.at(-1);
     if (isRecord(first) && typeof first.station === 'string'
@@ -83,6 +95,54 @@ function readTrainQuery(dataPaths: string[], preferReference = false): TrainQuer
   }
   if (fallback) return fallback;
   throw new Error('离线业务测试需要至少一趟有路径和两个停站的车次');
+}
+
+/**
+ * 功能：读取多日数据集中用于验证日期切换的目标日期及当日特有车次。
+ * 输入：离线数据路径。输出：默认日期、备选日期和备选日新增车次；单日数据集返回 null。
+ */
+function readAlternateDateFixture(dataPaths: string[]): {
+  defaultDate: string;
+  alternateDate: string;
+  trainOnlyOnAlternateDate: TrainQuery | null;
+} | null {
+  const trainPath = dataPaths.find((file) => /^data\/trains\./.test(file));
+  if (!trainPath) return null;
+  const value: unknown = JSON.parse(brotliDecompressSync(
+    fs.readFileSync(path.join(distDirectory, trainPath)),
+  ).toString());
+  if (!isRecord(value)) return null;
+  const serviceCalendar = prepareTrainServiceCalendar(value);
+  if (!serviceCalendar || serviceCalendar.dates.length < 2) return null;
+  const defaultDate = serviceCalendar.defaultDate;
+  const defaultIndex = serviceCalendar.dateIndexByDate.get(defaultDate);
+  const alternateDate = serviceCalendar.dates.find((date) => date !== defaultDate);
+  if (defaultIndex === undefined || !alternateDate) return null;
+  const alternateIndex = serviceCalendar.dateIndexByDate.get(alternateDate)!;
+
+  let trainOnlyOnAlternateDate: TrainQuery | null = null;
+  for (const train of Object.values(value)) {
+    if (!isRecord(train) || typeof train.id !== 'string' || typeof train.name !== 'string'
+      || !Array.isArray(train.stops) || train.stops.length < 2 || !isRecord(train.route)
+      || !Array.isArray(train.route.paths) || train.route.paths.length === 0) continue;
+    const activeOnDefault = isTrainActiveOnDate(train.serviceDays, serviceCalendar, defaultIndex);
+    const activeOnAlternate = isTrainActiveOnDate(train.serviceDays, serviceCalendar, alternateIndex);
+    if (!activeOnDefault && activeOnAlternate) {
+      const first = train.stops[0];
+      const last = train.stops.at(-1);
+      if (isRecord(first) && typeof first.station === 'string'
+        && isRecord(last) && typeof last.station === 'string') {
+        trainOnlyOnAlternateDate = {
+          id: train.id,
+          name: train.name,
+          origin: first.station,
+          destination: last.station,
+        };
+        break;
+      }
+    }
+  }
+  return { defaultDate, alternateDate, trainOnlyOnAlternateDate };
 }
 
 interface ServiceWorkerState {
@@ -816,6 +876,57 @@ async function verifyTransferArrivalChart(page: Page, train: TrainQuery, inspect
 }
 
 /**
+ * 功能：在离线状态下通过右上角日历按钮切换日期并重新加载，确认新日期车次生效后切回默认日期。
+ * 输入：已就绪的离线页面与离线数据资源路径。输出：无。
+ * 副作用：打开日期面板、切换日期重载、按需验证当日车次查询并恢复默认日期。
+ */
+async function verifyOfflineDateSwitch(page: Page, dataPaths: string[]): Promise<void> {
+  const plan = readAlternateDateFixture(dataPaths);
+  if (!plan) return;
+
+  const dateToggle = 'button[aria-controls="date-picker-panel"]';
+  await page.waitForSelector(dateToggle, { visible: true });
+  await page.click(dateToggle);
+  await page.waitForSelector('#date-picker-panel', { visible: true });
+  assert.equal(await page.$('#layer-picker-panel'), null, '打开日期面板时图层面板应保持关闭');
+
+  // 如目标日期在其他月份，翻页直到该日期出现在当前日历网格中
+  const targetCell = `.date-cell-btn[data-date="${plan.alternateDate}"]`;
+  const monthDirection = plan.alternateDate > plan.defaultDate ? '下一月' : '上一月';
+  for (let steps = 0; steps < 6 && !(await page.$(targetCell)); steps += 1) {
+    await page.click(`button[aria-label="${monthDirection}"]`);
+  }
+  await page.waitForSelector(targetCell, { visible: true });
+  assert.equal(await page.$('.date-picker-reload-btn'), null, '点击日期应直接切换，不再显示底部重新加载按钮');
+  assert.match(await page.$eval('.date-recommended-note', (el) => el.textContent || ''), /建议选择/);
+  await page.click(targetCell);
+  await page.waitForSelector('#date-picker-panel', { hidden: true });
+  await waitForApplicationReady(page);
+
+  await page.waitForFunction((expectedDate: string) => {
+    const button = document.querySelector<HTMLButtonElement>('button[aria-controls="date-picker-panel"]');
+    return Boolean(button?.classList.contains('has-custom-date') && button.title.includes(expectedDate));
+  }, {}, plan.alternateDate);
+
+  if (plan.trainOnlyOnAlternateDate) {
+    await verifyTrainQuery(page, plan.trainOnlyOnAlternateDate);
+    await page.click('.info-card-close');
+    await page.waitForSelector('.info-cards-container', { hidden: true });
+  }
+
+  // 使用“回到默认”直接恢复默认开行日期
+  await page.click(dateToggle);
+  await page.waitForSelector('#date-picker-panel', { visible: true });
+  await page.click('.date-picker-reset-btn');
+  await page.waitForSelector('#date-picker-panel', { hidden: true });
+  await waitForApplicationReady(page);
+  await page.waitForFunction((expectedDate: string) => {
+    const button = document.querySelector<HTMLButtonElement>('button[aria-controls="date-picker-panel"]');
+    return Boolean(button && !button.classList.contains('has-custom-date') && button.title.includes(expectedDate));
+  }, {}, plan.defaultDate);
+}
+
+/**
  * 功能：从离线界面搜索车次并验证时间轴的起终点。
  * 输入：页面和数据集内的车次。输出：无。
  * 副作用：打开搜索表单、提交查询并打开详情卡片。
@@ -1035,6 +1146,8 @@ async function verifyOfflineColdStart(): Promise<void> {
     await page.waitForSelector('.info-cards-container', { hidden: true });
     await page.waitForSelector('#map-container .ol-attribution.ol-collapsed button', { visible: true });
 
+    await verifyOfflineDateSwitch(page, offlineDataPaths);
+
     console.log(
       `Offline Service Worker cold start verified at ${appBasePath}: `
       + `${offlineDataPaths.length} data responses, ${blockedRequests.length} external requests blocked.`
@@ -1146,7 +1259,7 @@ test('mobile map overlays use a circular source toggle and release the hidden fo
     await page.waitForFunction(() => document.querySelector('.info-cards-container')?.getAnimations().every(animation => animation.playState === 'finished'));
     const footerGap = await page.$eval('.info-cards-container', element => innerHeight - element.getBoundingClientRect().bottom);
     assert.ok(footerGap >= 0 && footerGap <= 20, `hidden source toggle leaves ${footerGap}px below the info card`);
-    assert.equal(await page.$$eval('.layer-toggle-btn', elements => elements.filter(element => element.getBoundingClientRect().width > 0).length), 3);
+    assert.equal(await page.$$eval('.layer-toggle-btn', elements => elements.filter(element => element.getBoundingClientRect().width > 0).length), 4);
   } finally {
     await browser.close();
     await closeStaticServer(staticServer.server);

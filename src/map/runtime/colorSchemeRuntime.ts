@@ -43,7 +43,19 @@ interface ColorSchemeRuntimeParams {
 interface ColorSchemeRuntimeApi {
   prepareInitialColorScheme: (schemeName: string) => Promise<void>;
   switchColorScheme: (schemeName: string) => Promise<void>;
+  refreshTrainDependentColorSchemes: () => Promise<void>;
   disposeColorSchemeRuntime: () => void;
+}
+
+/**
+ * 功能：判断配色方案是否依赖车次统计或车次服务范围过滤。
+ * 副作用：无。
+ */
+export function isTrainDependentColorScheme(schemeName: string): boolean {
+  const normalized = schemeName === 'traincount_slow' ? 'traincount_local' : schemeName;
+  return normalized.startsWith('traincount')
+    || normalized.endsWith('_highspeed')
+    || normalized.endsWith('_local');
 }
 
 /**
@@ -276,6 +288,30 @@ export function createColorSchemeRuntime(params: ColorSchemeRuntimeParams): Colo
   };
 
   /**
+   * 功能：车次时刻表切换后，清空所有依赖车次的配色缓存，并在当前方案受影响时重建样式图层。
+   * 副作用：清理受影响配色方案的初始化缓存；若当前方案依赖车次，会触发重新统计与图层重建。
+   */
+  const refreshTrainDependentColorSchemes = async (): Promise<void> => {
+    const signal = params.getSignal?.();
+    throwIfCancelled(signal);
+
+    for (const schemeName of [...preparedColorSchemeCache.keys()]) {
+      if (isTrainDependentColorScheme(schemeName)) {
+        preparedColorSchemeCache.delete(schemeName);
+      }
+    }
+    for (const schemeName of [...initializedColorSchemeNames]) {
+      if (isTrainDependentColorScheme(schemeName)) {
+        initializedColorSchemeNames.delete(schemeName);
+      }
+    }
+
+    const currentSchemeName = jsonConfig.value.colorScheme;
+    if (!isTrainDependentColorScheme(currentSchemeName)) return;
+    await switchColorScheme(currentSchemeName);
+  };
+
+  /**
    * 功能：释放 colorscheme 运行时缓存。
    * 副作用：清空已准备和已初始化的 colorscheme 记录。
    * @returns {void}
@@ -288,6 +324,7 @@ export function createColorSchemeRuntime(params: ColorSchemeRuntimeParams): Colo
   return {
     prepareInitialColorScheme,
     switchColorScheme,
+    refreshTrainDependentColorSchemes,
     disposeColorSchemeRuntime,
   };
 }

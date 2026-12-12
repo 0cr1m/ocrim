@@ -746,3 +746,52 @@ test('data manifest update detection safely ignores unavailable storage', () => 
     { changedAssets: [], isUpdate: false },
   );
 });
+
+test('runtime shell keeps layer picker and date picker mutually exclusive and guards date switch before trains ready', async () => {
+  const harness = createShellHarness();
+  try {
+    harness.mount();
+    await flushMicrotasks();
+    const shell = harness.shell();
+
+    // 车次未就绪时日期面板不可打开，切换日期直接忽略
+    assert.equal(shell.trainsReady.value, false);
+    shell.toggleDatePicker();
+    assert.equal(shell.showDatePicker.value, false);
+
+    // 图层面板正常打开，关闭时归零
+    shell.toggleLayerPicker();
+    assert.equal(shell.showLayerPicker.value, true);
+    shell.closeLayerPicker();
+    assert.equal(shell.showLayerPicker.value, false);
+
+    // 模拟车次就绪与可选日期后，图层面板与日期面板互斥
+    shell.trainLoadingState.value = { status: 'ready', message: '' };
+    shell.availableTrainDates.value = ['2026-10-01', '2026-10-02'];
+    shell.activeTrainDate.value = '2026-10-01';
+    shell.defaultTrainDate.value = '2026-10-01';
+
+    shell.toggleLayerPicker();
+    assert.equal(shell.showLayerPicker.value, true);
+    assert.equal(shell.showDatePicker.value, false);
+
+    shell.toggleDatePicker();
+    assert.equal(shell.showDatePicker.value, true);
+    assert.equal(shell.showLayerPicker.value, false);
+
+    shell.toggleLayerPicker();
+    assert.equal(shell.showLayerPicker.value, true);
+    assert.equal(shell.showDatePicker.value, false);
+
+    // 选择当前已激活日期只关闭日期面板而不进入加载态
+    shell.toggleDatePicker();
+    assert.equal(shell.showDatePicker.value, true);
+    await shell.selectTrainDate('2026-10-01');
+    assert.equal(shell.showDatePicker.value, false);
+    assert.equal(shell.isSwitchingTrainDate.value, false);
+  } finally {
+    harness.app.unmount();
+    await flushMicrotasks();
+    harness.restore();
+  }
+});

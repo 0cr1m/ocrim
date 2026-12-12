@@ -5,7 +5,7 @@ import type { Ref } from 'vue';
 import { useMapRuntime } from '../../map/useMapRuntime.ts';
 import { buildLoadingDataDateLines } from '../../data/loadingDates.ts';
 import { getDataLoadRecovery } from '../../data/contracts.ts';
-import type { DataManifest, TrainLoadingState } from '../../data/contracts.ts';
+import type { DataManifest, TrainLoadingState, TrainScheduleCalendarInfo } from '../../data/contracts.ts';
 import {
   scheduleServiceWorkerRegistration,
   type ServiceWorkerUpdate,
@@ -44,6 +44,8 @@ interface AppRuntimeShellParams {
   isMobile: RefLike<boolean>;
   handleMapAction: (action: MapFeatureAction, coordinate?: Coord2D | null) => boolean;
   setInfoText: (text: string) => void;
+  onBeforeTrainDateSwitch?: () => void;
+  onTrainDateSwitched?: (date: string) => void;
 }
 
 /**
@@ -58,16 +60,24 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     createDataLoader = (options) => new DataLoader(options),
     colorSchemeOptionMap,
     jsonConfig,
+    onBeforeTrainDateSwitch,
+    onTrainDateSwitched,
     ...mapRuntimeParams
   } = params;
 
   const showLayerPicker = ref(false);
+  const showDatePicker = ref(false);
   const isInitialLoading = ref(true);
   const trainLoadingState = ref<TrainLoadingState>({ status: 'idle', message: '' });
   const trainsReady = computed(() => trainLoadingState.value.status === 'ready');
+  const trainsRevision = ref(0);
+  const activeTrainDate = ref<string | null>(null);
+  const defaultTrainDate = ref<string | null>(null);
+  const availableTrainDates = ref<string[]>([]);
   const initializationError = ref<string | null>(null);
   const startupRequiresPageReload = ref(false);
   const isSwitchingColorScheme = ref(false);
+  const isSwitchingTrainDate = ref(false);
   const loadingOverlayRef = ref<HTMLElement | null>(null);
   const loadingStatusText = ref('正在初始化地图资源...');
   const loadingDataDates = ref<Record<string, string>>({});
@@ -89,6 +99,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   let stopServiceWorkerRegistration: (() => void) | null = null;
   let updateReloadTimer: number | null = null;
   let colorSchemeSwitchPromise: Promise<void> | null = null;
+  let trainDateSwitchPromise: Promise<void> | null = null;
   let stopUpdateControllerChangeListener: (() => void) | null = null;
 
   const updateNoticeLines = computed(() => {
@@ -108,6 +119,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     !isInitialLoading.value
     && trainsReady.value
     && !isSwitchingColorScheme.value
+    && !isSwitchingTrainDate.value
     && initializationError.value === null
     && !updatePromptDismissed.value
     && updateNoticeLines.value.length > 0
@@ -116,6 +128,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   const showGlobalLoadingOverlay = computed(() => (
     isInitialLoading.value
     || isSwitchingColorScheme.value
+    || isSwitchingTrainDate.value
     || initializationError.value !== null
     || showUpdatePrompt.value
     || isApplyingServiceWorkerUpdate.value
@@ -125,6 +138,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     if (isInitialLoading.value) return '正在加载数据';
     if (isApplyingServiceWorkerUpdate.value) return '正在更新应用';
     if (showUpdatePrompt.value) return '发现版本更新';
+    if (isSwitchingTrainDate.value) return '正在切换日期';
     return '正在加载图层';
   });
   const globalLoadingText = computed(() => {
@@ -167,6 +181,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     bootstrapRuntime,
     retryBootstrapRuntime,
     retryTrainsRuntime,
+    switchTrainDate,
     teardownRuntime,
     switchColorScheme,
   } = useMapRuntime({
@@ -182,6 +197,13 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
       if (isUnmounted) return;
       trainLoadingState.value = state;
       if (state.status === 'ready') performance.mark('ocrim-trains-ready');
+    },
+    onTrainScheduleChanged: (calendar: TrainScheduleCalendarInfo) => {
+      if (isUnmounted) return;
+      activeTrainDate.value = calendar.activeDate;
+      defaultTrainDate.value = calendar.defaultDate;
+      availableTrainDates.value = [...calendar.availableDates];
+      trainsRevision.value += 1;
     },
     setLoadingStatusText: (text: string) => { loadingStatusText.value = text; },
     setLoadingDataDate: (key: string, date: string | null | undefined) => {
@@ -224,13 +246,35 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   };
 
   /**
-   * 功能：切换图层选择浮层显隐。
-   * 副作用：修改 `showLayerPicker`。
+   * 功能：切换图层选择浮层显隐，并与日期浮层互斥。
+   * 副作用：修改 `showLayerPicker` 与 `showDatePicker`。
    * @returns {void}
    */
   const toggleLayerPicker = () => {
-    if (isSwitchingColorScheme.value) return;
+    if (isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
+    showDatePicker.value = false;
     showLayerPicker.value = !showLayerPicker.value;
+  };
+
+  /**
+   * 功能：关闭日期选择浮层。
+   * 副作用：修改 `showDatePicker`。
+   * @returns {void}
+   */
+  const closeDatePicker = () => {
+    showDatePicker.value = false;
+  };
+
+  /**
+   * 功能：切换日期选择浮层显隐，并与图层浮层互斥。
+   * 副作用：修改 `showDatePicker` 与 `showLayerPicker`。
+   * @returns {void}
+   */
+  const toggleDatePicker = () => {
+    if (!trainsReady.value || isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
+    if (availableTrainDates.value.length === 0) return;
+    showLayerPicker.value = false;
+    showDatePicker.value = !showDatePicker.value;
   };
 
   /**
@@ -242,7 +286,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
    * @returns {Promise<void>}
    */
   const selectColorScheme = async (schemeName: string) => {
-    if (isUnmounted || isSwitchingColorScheme.value) return;
+    if (isUnmounted || isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
     if (schemeName.startsWith('traincount') && !trainsReady.value) return;
     if (schemeName === jsonConfig.value.colorScheme) {
       closeLayerPicker();
@@ -267,6 +311,43 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     }
   };
 
+  /**
+   * 功能：切换车次开行日期并重新加载对应日期时刻表，期间展示全局 loading。
+   * 副作用：
+   * - 关闭日期浮层并取消在途耗时计算；
+   * - 重新加载指定日期时刻表并通知上层清理过期的详情卡片；
+   * - 失败时保留原日期时刻表并通过详情栏反馈错误。
+   * @param {string} date
+   * @returns {Promise<void>}
+   */
+  const selectTrainDate = async (date: string) => {
+    if (isUnmounted || !trainsReady.value || isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
+    if (date === activeTrainDate.value) {
+      closeDatePicker();
+      return;
+    }
+
+    closeDatePicker();
+    onBeforeTrainDateSwitch?.();
+    loadingStatusText.value = `正在切换到 ${date} 时刻表...`;
+    isSwitchingTrainDate.value = true;
+    const switching = switchTrainDate(date);
+    trainDateSwitchPromise = switching;
+    try {
+      await switching;
+      if (!isUnmounted) {
+        onTrainDateSwitched?.(activeTrainDate.value ?? date);
+      }
+    } catch (error) {
+      if (!isUnmounted) console.error('切换开行日期失败', error);
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isUnmounted) mapRuntimeParams.setInfoText(`切换开行日期失败：${message}`);
+    } finally {
+      if (!isUnmounted) isSwitchingTrainDate.value = false;
+      if (trainDateSwitchPromise === switching) trainDateSwitchPromise = null;
+    }
+  };
+
   let runtimeStartupPromise: Promise<void> | null = null;
   let isUnmounted = false;
 
@@ -281,7 +362,12 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     if (runtimeStartupPromise) return runtimeStartupPromise;
 
     isInitialLoading.value = true;
+    showLayerPicker.value = false;
+    showDatePicker.value = false;
     trainLoadingState.value = { status: 'idle', message: '' };
+    activeTrainDate.value = null;
+    defaultTrainDate.value = null;
+    availableTrainDates.value = [];
     performance.mark('ocrim-start');
     initializationError.value = null;
     startupRequiresPageReload.value = false;
@@ -419,9 +505,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     }
     const activeStartup = runtimeStartupPromise;
     const activeSwitch = colorSchemeSwitchPromise;
+    const activeDateSwitch = trainDateSwitchPromise;
     void (async () => {
       // 先取消网络/绘制等待和批次，再等协作任务退出并统一释放。
-      await Promise.allSettled([activeStartup, activeSwitch]);
+      await Promise.allSettled([activeStartup, activeSwitch, activeDateSwitch]);
       await teardownRuntime();
     })().catch((error) => {
       console.warn('释放地图运行时失败', error);
@@ -431,14 +518,20 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   return {
     colorLegendEntries,
     showLayerPicker,
+    showDatePicker,
     isInitialLoading,
     showInitialLoadingSources,
     syntheticData,
     trainLoadingState,
     trainsReady,
+    trainsRevision,
+    activeTrainDate,
+    defaultTrainDate,
+    availableTrainDates,
     retryTrains,
     initializationError,
     isSwitchingColorScheme,
+    isSwitchingTrainDate,
     loadingOverlayRef,
     showGlobalLoadingOverlay,
     globalLoadingTitle,
@@ -451,7 +544,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     globalLoadingDismissLabel,
     closeLayerPicker,
     toggleLayerPicker,
+    closeDatePicker,
+    toggleDatePicker,
     selectColorScheme,
+    selectTrainDate,
     retryRuntime,
     dismissUpdatePrompt,
     handleLoadingUpdateAction,

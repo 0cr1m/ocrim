@@ -35,6 +35,16 @@ interface TRStopTime {
   DepartureTime?: string;
 }
 
+interface TRServiceDay {
+  Sunday?: number;
+  Monday?: number;
+  Tuesday?: number;
+  Wednesday?: number;
+  Thursday?: number;
+  Friday?: number;
+  Saturday?: number;
+}
+
 interface TRGeneralTimetable {
   GeneralTimetable: {
     GeneralTrainInfo: {
@@ -42,7 +52,31 @@ interface TRGeneralTimetable {
       TrainTypeID?: string;
     };
     StopTimes: TRStopTime[];
+    ServiceDay?: TRServiceDay;
   };
+}
+
+const SERVICE_WEEKDAY_FIELDS: ReadonlyArray<keyof TRServiceDay> = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function parseServiceWeekdays(serviceDay: TRServiceDay | undefined): number | undefined {
+  if (!serviceDay || typeof serviceDay !== 'object') return undefined;
+  let mask = 0;
+  let hasAnyField = false;
+  for (let dayIndex = 0; dayIndex < SERVICE_WEEKDAY_FIELDS.length; dayIndex += 1) {
+    const value = serviceDay[SERVICE_WEEKDAY_FIELDS[dayIndex]!];
+    if (value === undefined) continue;
+    hasAnyField = true;
+    if (value === 1) mask |= 1 << dayIndex;
+  }
+  return hasAnyField ? mask : undefined;
 }
 
 interface TRTrainType {
@@ -209,10 +243,12 @@ export async function runDownloadTR(options: TRDownloadOptions): Promise<void> {
     data_TRA.map(train => {
       const name = train.GeneralTimetable.GeneralTrainInfo.TrainNo;
       const id = createTrainId('TR', name);
+      const serviceWeekdays = parseServiceWeekdays(train.GeneralTimetable.ServiceDay);
       return [id, {
         id,
         name,
         network: 'TR',
+        ...(serviceWeekdays !== undefined ? { serviceWeekdays } : {}),
         stops: train.GeneralTimetable.StopTimes.map((station: TRStopTime): TRScheduleStop => ({
           station: station.StationName.Zh_tw,
           stationId: createStationId('TR', station.StationName.Zh_tw),
@@ -234,10 +270,12 @@ export async function runDownloadTR(options: TRDownloadOptions): Promise<void> {
       data_THSR.map(train => {
         const name = train.GeneralTimetable.GeneralTrainInfo.TrainNo;
         const id = createTrainId('THSR', name);
+        const serviceWeekdays = parseServiceWeekdays(train.GeneralTimetable.ServiceDay);
         return [id, {
           id,
           name,
           network: 'THSR',
+          ...(serviceWeekdays !== undefined ? { serviceWeekdays } : {}),
           stops: train.GeneralTimetable.StopTimes.map((station: TRStopTime): TRScheduleStop => ({
             station: station.StationName.Zh_tw,
             stationId: createStationId('THSR', station.StationName.Zh_tw),

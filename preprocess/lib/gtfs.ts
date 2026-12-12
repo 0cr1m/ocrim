@@ -79,6 +79,7 @@ export interface GtfsResult {
   schedule: Record<string, CrSourceTrain>;
   stations: Record<string, CrSourceStation>;
   totalTrainCount: number;
+  selectedTrainCount: number;
   skippedTrains: Array<{ code: string; number: string; reason: string }>;
   correctedArrivals: Array<{ code: string; number: string; station: string; original: number; corrected: number }>;
 }
@@ -138,20 +139,34 @@ export function readGtfsArchive(file: string, trainDate: string): GtfsResult {
   for (const row of rows('stop_times.txt')) {
     const id = required(row, 'trip_id', 'stop_times.txt'), stopId = required(row, 'stop_id', id);
     if (!trips.has(id) || !stopNames.has(stopId)) invalid(`${id} 引用了未知车次或停站。`);
-    if (!trips.get(id)!.days.includes(selectedDate)) continue;
+    if (trips.get(id)!.days.length === 0) continue;
     const sequence = Number(required(row, 'stop_sequence', id));
     if (!Number.isSafeInteger(sequence) || sequence < 0) invalid(`${id} stop_sequence 无效。`);
     const list = stopRows.get(id) ?? [];
     list.push({ sequence, stopId, arrive: time(required(row, 'arrival_time', id), id), leave: time(required(row, 'departure_time', id), id) });
     stopRows.set(id, list);
   }
-  const result: GtfsResult = { schedule: Object.create(null), stations: Object.create(null), totalTrainCount: trips.size, skippedTrains: [], correctedArrivals: [] };
+  const result: GtfsResult = {
+    schedule: Object.create(null),
+    stations: Object.create(null),
+    totalTrainCount: trips.size,
+    selectedTrainCount: 0,
+    skippedTrains: [],
+    correctedArrivals: [],
+  };
+  const claimedDatesByName = new Map<string, Set<string>>();
+  const variantsByName = new Map<string, CrSourceTrain[]>();
   for (const [code, trip] of trips) {
-    if (!trip.days.includes(selectedDate)) continue;
+    if (trip.days.length === 0) continue;
     const list = (stopRows.get(code) ?? []).sort((a, b) => a.sequence - b.sequence);
     if (new Set(list.map((s) => s.sequence)).size !== list.length) invalid(`${code} 停站顺序重复。`);
     if (list.length < 2) { result.skippedTrains.push({ code, number: trip.name, reason: '不足两个停站' }); continue; }
-    if (Object.hasOwn(result.schedule, trip.name)) invalid(`${selectedDate} 有重复车次名：${trip.name}`);
+    const claimed = claimedDatesByName.get(trip.name) ?? new Set<string>();
+    const overlappingDate = trip.days.find((day) => claimed.has(day));
+    if (overlappingDate) invalid(`${overlappingDate} 有重复车次名：${trip.name}`);
+    for (const day of trip.days) claimed.add(day);
+    claimedDatesByName.set(trip.name, claimed);
+    if (trip.days.includes(selectedDate)) result.selectedTrainCount += 1;
     let previous = -1;
     const stops = list.map((stop, index) => {
       let { arrive, leave } = stop;
@@ -168,8 +183,20 @@ export function readGtfsArchive(file: string, trainDate: string): GtfsResult {
       result.stations[name] ??= { telecode: stop.stopId, pinyin: pinyin.get(stop.stopId) ?? '', pinyin_short: '', cityName: '' };
       return { station: name, stationTelecode: stop.stopId, arrive, leave };
     });
-    result.schedule[trip.name] = { gtfsTripId: code, rundays: trip.days, stops };
+    const variants = variantsByName.get(trip.name) ?? [];
+    variants.push({ gtfsTripId: code, rundays: trip.days, stops });
+    variantsByName.set(trip.name, variants);
   }
-  if (!Object.keys(result.schedule).length) invalid(`数据包中没有 ${trainDate} 开行的有效车次。`);
+  if (result.selectedTrainCount === 0) invalid(`数据包中没有 ${trainDate} 开行的有效车次。`);
+  for (const [name, variants] of variantsByName) {
+    const defaultIndex = variants.findIndex((variant) => variant.rundays.includes(selectedDate));
+    const ordered = defaultIndex > 0
+      ? [variants[defaultIndex]!, ...variants.slice(0, defaultIndex), ...variants.slice(defaultIndex + 1)]
+      : variants;
+    ordered.forEach((variant, index) => {
+      if (index === 0) result.schedule[name] = variant;
+      else result.schedule[`${name}#${index + 1}`] = { ...variant, name };
+    });
+  }
   return result;
 }
