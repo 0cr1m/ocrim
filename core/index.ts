@@ -82,6 +82,17 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
         }
       }
     }
+    if (normalized.trainVariantsByCanonicalId) {
+      for (const variants of normalized.trainVariantsByCanonicalId.values()) {
+        for (const variant of variants) {
+          if (!Object.isFrozen(variant)) {
+            yield* freezeDataSteps(variant);
+            yield;
+          }
+        }
+        Object.freeze(variants);
+      }
+    }
   }
   await finishStepsAsync(freezeIndexes(), cooperativeOptions);
   options.checkCancelled?.();

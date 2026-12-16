@@ -30,7 +30,15 @@ import {
 } from '../core/index.ts';
 import { CURRENT_RAIL_SYSTEM_PROFILE, isValidTrainReference } from '../core/rules.ts';
 import { buildUnifiedSearchSuggestions } from '../src/features/search/searchSuggestions.ts';
-import { buildTrainSearchResult } from '../src/features/search/searchUseCases.ts';
+import {
+  buildTrainPreviewSelection,
+  buildTrainSearchResult,
+} from '../src/features/search/searchUseCases.ts';
+import {
+  compressOperatingDateRanges,
+  formatOperatingDateSummary,
+} from '../src/features/search/search.viewmodels.ts';
+import { buildTrainMiniCalendarView } from '../src/features/info/trainScheduleCalendar.ts';
 import { buildTransferHoverPreview, buildTransferTimeline } from '../src/features/transfer/transfer.viewmodels.ts';
 import { createColorScheme } from '../src/map/styles/colorScheme.ts';
 import { getStationsWithPassenger } from '../preprocess/pipeline/data-process-2.ts';
@@ -648,6 +656,13 @@ test('Plan B cross-day lookback filters station, way, statistics and traincount 
   });
   assert.equal(z99Detail.choicesPayload, undefined);
   assert.equal(z99Detail.infoPayload?.serviceSummary, undefined);
+  assert.deepEqual(z99Detail.infoPayload?.queryDates, [
+    { originDate: '2026-10-14', dayOffset: 1, label: '跨日在途' },
+    { originDate: '2026-10-15', dayOffset: 0, label: '当日始发' },
+  ]);
+  assert.deepEqual(z99Detail.infoPayload?.operatingDates, ['2026-10-14', '2026-10-15', '2026-10-16']);
+  assert.match(z99Detail.infoPayload?.operatingDateSummary || '', /每日开行/);
+  assert.equal(z99Detail.infoPayload?.otherTimetables, undefined);
 
   // --- 2026-10-16 (第三日：Z10 结束，2 晚车 Y20 仍以 offset [2] 带入丙站) ---
   await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-16' });
@@ -772,6 +787,13 @@ test('Plan B disambiguates split timetable-change instances and filters traincou
   assert.equal(exactResult.infoPayload?.trainId, 'CR:Z204@2026-10-14');
   assert.equal(exactResult.infoPayload?.schedule.length, 3);
   assert.match(exactResult.infoPayload?.serviceSummary || '', /2026-10-14 始发/);
+  assert.deepEqual(exactResult.infoPayload?.queryDates, [
+    { originDate: '2026-10-14', dayOffset: 1, label: '跨日在途' },
+  ]);
+  assert.deepEqual(exactResult.infoPayload?.operatingDates, ['2026-10-14']);
+  assert.equal(exactResult.infoPayload?.otherTimetables?.length, 1);
+  assert.equal(exactResult.infoPayload?.otherTimetables?.[0]?.trainId, 'CR:Z204@2026-10-15');
+  assert.equal(exactResult.infoPayload?.otherTimetables?.[0]?.activeOnQueryDate, true);
 
   // traincount 配色只计当日生效区间：10-15 上 way 0 无车（#1 的甲->乙在 10-14 完成），way 1 有车
   const trainCountScheme = createColorScheme('traincount');
@@ -1069,4 +1091,154 @@ test('multi-date transferCalculate, FVT/LVT and minimalTransferTime handle carry
   assert.equal(oct15MttG13[0]!.journey![0]!.trainId, 'CR:G13');
   assert.equal(oct15MttG13[1]!.journey![0]!.trainId, 'CR:G13@2026-10-16');
   assert.equal(oct15MttG13[1]!.journey![0]!.leave, 1440 + 9 * 60 + 30);
+});
+
+test('train detail shows operating dates, multiple query dates and clickable past/future alternate timetables', async () => {
+  assert.deepEqual(
+    compressOperatingDateRanges(['2026-11-26', '2026-11-27', '2026-11-28', '2026-12-01', '2026-12-31', '2027-01-01']),
+    ['2026-11-26 ~ 11-28', '2026-12-01', '2026-12-31 ~ 2027-01-01'],
+  );
+  assert.equal(
+    formatOperatingDateSummary(
+      ['2026-10-14', '2026-10-15', '2026-10-16'],
+      ['2026-10-14', '2026-10-15', '2026-10-16'],
+    ),
+    '2026-10-14 ~ 10-16（共 3 天，每日开行）',
+  );
+  assert.equal(
+    formatOperatingDateSummary(['2026-10-01', '2026-10-03', '2026-10-05', '2026-10-07']),
+    '2026-10-01、2026-10-03、2026-10-05 等（共 4 天）',
+  );
+
+  const osm = buildCompactPublishedOsmData(buildMinimalOsm());
+  const packed = await buildValidatedPackedTrainSchedule(osm, buildMultiDateRawSchedule());
+  const core = createCoreFromOsmData(osm);
+
+  // 2026-10-14：G13 当日按 #1 开行，详情页直接打开 #1 并展示未来 10-16 的不同时刻表 #2
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-14' });
+  const oct14G13 = buildTrainSearchResult({
+    core,
+    trainReference: 'G13',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(oct14G13.choicesPayload, undefined);
+  assert.equal(oct14G13.highlightedTrainId, 'CR:G13');
+  assert.deepEqual(oct14G13.infoPayload?.queryDates, [
+    { originDate: '2026-10-14', dayOffset: 0, label: '当日始发' },
+  ]);
+  assert.deepEqual(oct14G13.infoPayload?.operatingDates, ['2026-10-14', '2026-10-15']);
+  assert.equal(oct14G13.infoPayload?.operatingDateSummary, '2026-10-14 ~ 10-15（共 2 天）');
+  assert.equal(oct14G13.infoPayload?.otherTimetables?.length, 1);
+  assert.equal(oct14G13.infoPayload?.otherTimetables?.[0]?.trainId, 'CR:G13@2026-10-16');
+  assert.equal(oct14G13.infoPayload?.otherTimetables?.[0]?.departTime, 9 * 60 + 30);
+
+  // 在 2026-10-14 下点击/悬停其他日期时刻表 CR:G13@2026-10-16，可直接预览路线并打开该版本详情
+  const previewFuture = buildTrainPreviewSelection({ core, trainReference: 'CR:G13@2026-10-16' });
+  assert.ok(previewFuture);
+  assert.equal(previewFuture.trainId, 'CR:G13@2026-10-16');
+  const openFuture = buildTrainSearchResult({
+    core,
+    trainReference: 'CR:G13@2026-10-16',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(openFuture.highlightedTrainId, '', '非当日开行时刻表不应在当日火车图层上高亮');
+  assert.equal(openFuture.infoPayload?.activeDate, '2026-10-14');
+  assert.equal(openFuture.infoPayload?.queryDates, undefined);
+  assert.deepEqual(openFuture.infoPayload?.operatingDates, ['2026-10-16']);
+  assert.equal(openFuture.infoPayload?.otherTimetables?.[0]?.trainId, 'CR:G13');
+  assert.equal(openFuture.infoPayload?.otherTimetables?.[0]?.activeOnQueryDate, true);
+
+  // 2026-10-16：G13 当日按 #2 开行，详情页仍应展示已过去的 10-14..10-15 不同时刻表 #1
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-10-16' });
+  const oct16G13 = buildTrainSearchResult({
+    core,
+    trainReference: 'G13',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(oct16G13.infoPayload?.trainModelType, 'CR400BF-Z');
+  assert.deepEqual(oct16G13.infoPayload?.operatingDates, ['2026-10-16']);
+  assert.equal(oct16G13.infoPayload?.otherTimetables?.length, 1);
+  assert.equal(oct16G13.infoPayload?.otherTimetables?.[0]?.trainId, 'CR:G13@2026-10-14');
+  assert.deepEqual(oct16G13.infoPayload?.otherTimetables?.[0]?.operatingDates, ['2026-10-14', '2026-10-15']);
+  const openPast = buildTrainSearchResult({
+    core,
+    trainReference: 'CR:G13@2026-10-14',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  });
+  assert.equal(openPast.infoPayload?.trainModelType, 'CR400AF');
+  assert.equal(openPast.highlightedTrainId, '');
+});
+
+test('buildTrainMiniCalendarView renders 3-week default window with unique query dot, boxed in-transit origins and expanded range', () => {
+  // 1. 前日跨夜承接车次（12-11 查询，12-10 始发在途，12-11 未始发，12-12 再次开行）
+  const carryOver = buildTrainMiniCalendarView({
+    activeDate: '2026-12-11',
+    queryOriginDates: ['2026-12-10'],
+    operatingDates: ['2026-11-26', '2026-12-08', '2026-12-10', '2026-12-12', '2027-01-05'],
+    availableDates: ['2026-11-26', '2026-12-10', '2026-12-11', '2026-12-12', '2027-01-05'],
+    expanded: false,
+  });
+  assert.ok(carryOver);
+  assert.equal(carryOver.headerLabel, '2026年11–12月');
+  assert.equal(carryOver.weeks.length, 3);
+  assert.equal(carryOver.canExpand, true);
+  const flatCarry = carryOver.weeks.flat();
+  assert.equal(flatCarry.length, 21);
+  assert.equal(flatCarry[0]!.date, '2026-11-30');
+  assert.equal(flatCarry[0]!.showMonthPrefix, true);
+  assert.equal(flatCarry.find((c) => c.date === '2026-12-01')?.showMonthPrefix, true);
+  assert.equal(flatCarry.at(-1)!.date, '2026-12-20');
+  // 查询日圆点唯一
+  assert.deepEqual(flatCarry.filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
+  // 12-10 加框并高亮，12-11 仅圆点不高亮不加框，12-12 仅高亮不加框
+  const c10 = flatCarry.find((c) => c.date === '2026-12-10')!;
+  const c11 = flatCarry.find((c) => c.date === '2026-12-11')!;
+  const c12 = flatCarry.find((c) => c.date === '2026-12-12')!;
+  assert.deepEqual({ q: c10.isQueryDate, box: c10.isInTransitOrigin, op: c10.isOperating }, { q: false, box: true, op: true });
+  assert.deepEqual({ q: c11.isQueryDate, box: c11.isInTransitOrigin, op: c11.isOperating }, { q: true, box: false, op: false });
+  assert.deepEqual({ q: c12.isQueryDate, box: c12.isInTransitOrigin, op: c12.isOperating }, { q: false, box: false, op: true });
+
+  // 2. 每日跨夜车（12-10 和 12-11 两日开行的车都在路上 -> 两日均加框，但圆点仅在 12-11）
+  const dailyOvernight = buildTrainMiniCalendarView({
+    activeDate: '2026-12-11',
+    queryOriginDates: ['2026-12-10', '2026-12-11'],
+    operatingDates: ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'],
+    expanded: false,
+  })!;
+  const flatOvernight = dailyOvernight.weeks.flat();
+  assert.deepEqual(flatOvernight.filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
+  assert.deepEqual(flatOvernight.filter((c) => c.isInTransitOrigin).map((c) => c.date), ['2026-12-10', '2026-12-11']);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isOperating, true);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isInTransitOrigin, false);
+
+  // 3. 查看远期调图版本（12-11 查询，但该版本 12-28 起才开行）：默认锚定到 12-28 上下各一周，展开后覆盖 12-11 圆点
+  const futureVariantCompact = buildTrainMiniCalendarView({
+    activeDate: '2026-12-11',
+    queryOriginDates: [],
+    operatingDates: ['2026-12-28', '2026-12-29', '2027-01-05'],
+    availableDates: ['2026-11-26', '2026-12-11', '2026-12-28', '2027-01-05'],
+    expanded: false,
+  })!;
+  assert.equal(futureVariantCompact.anchorDate, '2026-12-28');
+  assert.equal(futureVariantCompact.headerLabel, '2026年12月–2027年1月');
+  assert.deepEqual(futureVariantCompact.weeks.flat().filter((c) => c.isInTransitOrigin), []);
+  assert.ok(futureVariantCompact.weeks.flat().some((c) => c.date === '2026-12-28' && c.isOperating));
+
+  const futureVariantExpanded = buildTrainMiniCalendarView({
+    activeDate: '2026-12-11',
+    queryOriginDates: [],
+    operatingDates: ['2026-12-28', '2026-12-29', '2027-01-05'],
+    availableDates: ['2026-11-26', '2026-12-11', '2026-12-28', '2027-01-05'],
+    expanded: true,
+  })!;
+  assert.ok(futureVariantExpanded.weeks.length > 3);
+  assert.deepEqual(futureVariantExpanded.weeks.flat().filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
 });

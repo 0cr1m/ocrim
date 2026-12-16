@@ -26,6 +26,9 @@ export function trainsView(core: InternalCore): TrainsCore | null {
     ...(core.trains.stationPinyinByName ? { stationPinyinByName: readonlyMap(core.trains.stationPinyinByName) } : {}),
     ...(core.trains.activeDate ? { activeDate: core.trains.activeDate } : {}),
     ...(core.trains.availableDates ? { availableDates: freezeData([...core.trains.availableDates]) } : {}),
+    ...(core.trains.trainVariantsByCanonicalId
+      ? { trainVariantsByCanonicalId: readonlyMap(core.trains.trainVariantsByCanonicalId) }
+      : {}),
   });
 }
 

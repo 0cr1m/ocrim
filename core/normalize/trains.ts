@@ -1,6 +1,7 @@
 import { finishSteps } from '../internal/cooperative.ts';
 import { decodeTrainRoute, prepareTrainRoutesSteps } from '../codecs/trainRouteSegments.ts';
 import {
+  decodeServiceBitmapDates,
   isPatternActiveAtIndex,
   isTrainActiveOnDate,
   isValidIsoDate,
@@ -199,6 +200,7 @@ export type NormalizedTrainScheduleData = {
   stationPinyinByName: StationPinyinByNameMap;
   activeDate?: string;
   availableDates?: string[];
+  trainVariantsByCanonicalId?: Map<string, TrainRecord[]>;
   transferCalendar?: TransferScheduleCalendar;
 };
 
@@ -229,6 +231,9 @@ export function* normalizeTrainScheduleSteps(
   let availableDates: string[] | undefined;
   const lookbackEntries: Array<{ offset: number; originDate: string; dateIndex: number }> = [];
   let firstFutureDateByPattern: Array<string | null> | null = null;
+  let operatingDatesByPattern: Array<readonly string[]> | null = null;
+  const multiVariantCanonicalIds = new Set<string>();
+  const dataKeys = Object.keys(data || {});
   if (serviceCalendar) {
     activeDate = options.date ?? serviceCalendar.defaultDate;
     const resolvedIndex = serviceCalendar.dateIndexByDate.get(activeDate);
@@ -244,14 +249,30 @@ export function* normalizeTrainScheduleSteps(
       }
     }
     firstFutureDateByPattern = new Array<string | null>(serviceCalendar.patterns.length).fill(null);
+    operatingDatesByPattern = new Array<readonly string[]>(serviceCalendar.patterns.length);
     for (let patternIndex = 0; patternIndex < serviceCalendar.patterns.length; patternIndex += 1) {
       const pattern = serviceCalendar.patterns[patternIndex]!;
+      operatingDatesByPattern[patternIndex] = Object.freeze(
+        decodeServiceBitmapDates(pattern, serviceCalendar.dates),
+      );
       for (let dateIndex = resolvedIndex + 1; dateIndex < serviceCalendar.dates.length; dateIndex += 1) {
         if (isPatternActiveAtIndex(pattern, dateIndex)) {
           firstFutureDateByPattern[patternIndex] = serviceCalendar.dates[dateIndex]!;
           break;
         }
       }
+    }
+    const canonicalEntryCounts = new Map<string, number>();
+    for (const entryKey of dataKeys) {
+      if (RESERVED_SCHEDULE_KEYS.has(entryKey)) continue;
+      const entry = data[entryKey];
+      if (!entry || typeof entry !== 'object' || !Array.isArray(entry.stops) || entry.stops.length === 0) continue;
+      if (typeof entry.id !== 'string' || typeof entry.name !== 'string' || typeof entry.network !== 'string') continue;
+      const canonicalId = entry.id.trim();
+      if (!canonicalId) continue;
+      const nextCount = (canonicalEntryCounts.get(canonicalId) ?? 0) + 1;
+      canonicalEntryCounts.set(canonicalId, nextCount);
+      if (nextCount > 1) multiVariantCanonicalIds.add(canonicalId);
     }
   } else {
     const rawMetadata = (data as Record<string, unknown> | null | undefined)?.metadata;
@@ -281,11 +302,16 @@ export function* normalizeTrainScheduleSteps(
     firstFutureDate: string;
     serviceDayPatternIndex: number;
   };
+  type PastVariantCandidate = {
+    train: TrainRecord;
+    firstOperatingDate: string;
+  };
   const candidatesByCanonicalId = new Map<string, CalendarTrainCandidate[]>();
   const futureOnlyCandidatesByCanonicalId = new Map<string, FutureTransferCandidate[]>();
+  const pastOnlyVariantsByCanonicalId = new Map<string, PastVariantCandidate[]>();
   const claimedOriginDatesByCanonicalId = new Map<string, Set<string>>();
 
-  for (const entryKey of Object.keys(data || {})) {
+  for (const entryKey of dataKeys) {
     yield;
     if (RESERVED_SCHEDULE_KEYS.has(entryKey)) continue;
     const train = data[entryKey];
@@ -313,11 +339,13 @@ export function* normalizeTrainScheduleSteps(
     let preMatchedLookbacks: Array<{ offset: number; originDate: string }> | undefined;
     let serviceDayPatternIndex = -1;
     let firstFutureDate: string | null = null;
+    let serviceOperatingDates: readonly string[] | undefined;
+    let isMultiVariant = false;
     if (serviceCalendar) {
       if (!isValidTrainScheduleEntryKey(entryKey, identity.id)) {
         throw new Error(`车次字典 key 必须等于 id 或其变体键: ${entryKey} !== ${identity.id}`);
       }
-      // 先以 O(1) 位图校验 serviceDays 并预筛 D..D-MAX_CROSS_DAY_LOOKBACK 及未来日期，避免对已过期停运车次解码路径。
+      // 先以 O(1) 位图校验 serviceDays 并预筛 D..D-MAX_CROSS_DAY_LOOKBACK、未来日期及多版本车次，避免对无关停运车次解码路径。
       preMatchedLookbacks = [];
       for (const entry of lookbackEntries) {
         if (isTrainActiveOnDate(train.serviceDays, serviceCalendar, entry.dateIndex, `车次 ${entryKey}`)) {
@@ -326,7 +354,9 @@ export function* normalizeTrainScheduleSteps(
       }
       serviceDayPatternIndex = train.serviceDays as number;
       firstFutureDate = firstFutureDateByPattern?.[serviceDayPatternIndex] ?? null;
-      if (preMatchedLookbacks.length === 0 && !firstFutureDate) {
+      serviceOperatingDates = operatingDatesByPattern?.[serviceDayPatternIndex];
+      isMultiVariant = multiVariantCanonicalIds.has(identity.id);
+      if (preMatchedLookbacks.length === 0 && !firstFutureDate && !isMultiVariant) {
         if (consumeOwnedInput) data[entryKey] = undefined;
         continue;
       }
@@ -415,7 +445,7 @@ export function* normalizeTrainScheduleSteps(
           }
         }
       }
-      if (matched.length === 0 && !firstFutureDate) {
+      if (matched.length === 0 && !firstFutureDate && !isMultiVariant) {
         if (consumeOwnedInput) data[entryKey] = undefined;
         continue;
       }
@@ -455,6 +485,7 @@ export function* normalizeTrainScheduleSteps(
         : rawRoute === null ? { route: null } : {}),
       ...(activeOffsets ? { serviceDayOffsets: activeOffsets } : {}),
       ...(activeOriginDates ? { serviceOriginDates: activeOriginDates } : {}),
+      ...(serviceOperatingDates?.length ? { serviceOperatingDates } : {}),
     };
     // 路线与停站已完整重建，不同时保留整张原始克隆和规范化结果；扩展字段的引用不改变。
     if (consumeOwnedInput) data[entryKey] = undefined;
@@ -477,6 +508,13 @@ export function* normalizeTrainScheduleSteps(
           serviceDayPatternIndex,
         });
         futureOnlyCandidatesByCanonicalId.set(trainId, futureGroup);
+      } else if (isMultiVariant && serviceOperatingDates?.length) {
+        const pastGroup = pastOnlyVariantsByCanonicalId.get(trainId) ?? [];
+        pastGroup.push({
+          train: normalizedTrain,
+          firstOperatingDate: serviceOperatingDates[0]!,
+        });
+        pastOnlyVariantsByCanonicalId.set(trainId, pastGroup);
       }
     } else {
       trainsMap.set(trainId, normalizedTrain);
@@ -489,8 +527,16 @@ export function* normalizeTrainScheduleSteps(
   }
 
   let transferCalendar: TransferScheduleCalendar | undefined;
+  let trainVariantsByCanonicalId: Map<string, TrainRecord[]> | undefined;
   if (serviceCalendar && activeDate) {
     const transferTemplates: TransferScheduleTemplate[] = [];
+    const variantsAccumulator = new Map<string, TrainRecord[]>();
+    const pushVariantIfMulti = (canonicalId: string, record: TrainRecord): void => {
+      if (!multiVariantCanonicalIds.has(canonicalId)) return;
+      const list = variantsAccumulator.get(canonicalId) ?? [];
+      list.push(record);
+      variantsAccumulator.set(canonicalId, list);
+    };
     for (const [canonicalId, group] of candidatesByCanonicalId) {
       group.sort((left, right) => (left.offsets[0] ?? 0) - (right.offsets[0] ?? 0));
       const needsDisambiguation = group.length > 1;
@@ -510,11 +556,14 @@ export function* normalizeTrainScheduleSteps(
           trainId: instanceId,
           serviceDayPatternIndex: candidate.serviceDayPatternIndex,
         });
+        pushVariantIfMulti(canonicalId, candidate.train);
       }
     }
     for (const [canonicalId, futureGroup] of futureOnlyCandidatesByCanonicalId) {
       futureGroup.sort((left, right) => left.firstFutureDate.localeCompare(right.firstFutureDate));
-      const hasConflict = candidatesByCanonicalId.has(canonicalId) || futureGroup.length > 1;
+      const hasConflict = candidatesByCanonicalId.has(canonicalId)
+        || pastOnlyVariantsByCanonicalId.has(canonicalId)
+        || futureGroup.length > 1;
       for (const candidate of futureGroup) {
         const futureTrainId = hasConflict
           ? `${canonicalId}@${candidate.firstFutureDate}`
@@ -525,7 +574,27 @@ export function* normalizeTrainScheduleSteps(
           trainId: futureTrainId,
           serviceDayPatternIndex: candidate.serviceDayPatternIndex,
         });
+        pushVariantIfMulti(canonicalId, candidate.train);
       }
+    }
+    for (const [canonicalId, pastGroup] of pastOnlyVariantsByCanonicalId) {
+      pastGroup.sort((left, right) => left.firstOperatingDate.localeCompare(right.firstOperatingDate));
+      for (const candidate of pastGroup) {
+        candidate.train.id = `${canonicalId}@${candidate.firstOperatingDate}`;
+        pushVariantIfMulti(canonicalId, candidate.train);
+      }
+    }
+    if (variantsAccumulator.size > 0) {
+      trainVariantsByCanonicalId = new Map<string, TrainRecord[]>();
+      for (const [canonicalId, list] of variantsAccumulator) {
+        if (list.length < 2) continue;
+        list.sort((left, right) => (
+          (left.serviceOperatingDates?.[0] ?? '').localeCompare(right.serviceOperatingDates?.[0] ?? '')
+          || left.id.localeCompare(right.id)
+        ));
+        trainVariantsByCanonicalId.set(canonicalId, list);
+      }
+      if (trainVariantsByCanonicalId.size === 0) trainVariantsByCanonicalId = undefined;
     }
     transferCalendar = buildTransferScheduleCalendar(serviceCalendar, activeDate, transferTemplates);
   }
@@ -536,6 +605,7 @@ export function* normalizeTrainScheduleSteps(
     stationPinyinByName,
     ...(activeDate ? { activeDate } : {}),
     ...(availableDates ? { availableDates } : {}),
+    ...(trainVariantsByCanonicalId ? { trainVariantsByCanonicalId } : {}),
     ...(transferCalendar ? { transferCalendar } : {}),
   };
 }

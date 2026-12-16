@@ -47,6 +47,9 @@
           <span>· {{ choice.durationShort }}</span>
           <span v-if="choice.trainModelType">· {{ choice.trainModelType }}</span>
         </div>
+        <div v-if="choice.operatingDateSummary" class="train-choice-operating-dates">
+          开行日期：{{ choice.operatingDateSummary }}
+        </div>
       </button>
     </div>
   </div>
@@ -161,5 +164,11 @@ withDefaults(defineProps<InfoTrainChoicesCardProps>(), {
   font-size: 10px;
   font-weight: 700;
   color: #2563eb;
+}
+
+.train-choice-operating-dates {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
 }
 </style>

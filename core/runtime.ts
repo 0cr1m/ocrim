@@ -30,6 +30,8 @@ export interface TrainsCore {
   stationPinyinByName?: StationPinyinByNameMap;
   activeDate?: string;
   availableDates?: string[];
+  /** 多日时刻表中，存在多套不同时刻表的规范车次映射（`canonicalId -> 各时刻表版本`，按首个开行日升序）。 */
+  trainVariantsByCanonicalId?: Map<string, TrainRecord[]>;
   transferCalendar?: TransferScheduleCalendar;
 }
 

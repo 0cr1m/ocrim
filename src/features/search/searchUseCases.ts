@@ -1,5 +1,5 @@
 import {
-  findShortestPath, getTrainByReference, queryTrainsByStation, queryTrainsByWayPoint,
+  findShortestPath, queryTrainsByStation, queryTrainsByWayPoint,
 } from '../../../core/index.ts';
 
 import { calculateNodeCentroid } from '../../presentation/geometry.ts';
@@ -20,10 +20,10 @@ import {
 import {
   buildRouteInfoPayload, annotateStationTrainDirections, buildStationTrainTableMap,
   buildStationTableInfoPayload, buildTrainChoicesInfoPayload, buildTrainInfoPayload,
-  formatTrainServiceSummary, resolveTrainStopNodeGroups,
+  formatOperatingDateSummary, formatTrainServiceSummary, resolveTrainStopNodeGroups,
 } from './search.viewmodels.ts';
 import { getTrainDisplayName } from '../../../core/rules.ts';
-import type { TrainChoiceItem } from '../../presentation/infoTypes.ts';
+import type { TrainAlternateScheduleItem, TrainChoiceItem } from '../../presentation/infoTypes.ts';
 
 import { resolveStationQueryGroups } from '../../presentation/stationQuery.ts';
 
@@ -311,6 +311,13 @@ export function resolveTrainReferenceCandidates(core: CoreRuntime, trainReferenc
       .filter((item): item is TrainRecord => Boolean(item));
   }
 
+  if (trainReference.includes('@')) {
+    const atIndex = trainReference.indexOf('@');
+    const canonicalId = trainReference.slice(0, atIndex);
+    const variant = trains.trainVariantsByCanonicalId?.get(canonicalId)?.find((item) => item.id === trainReference);
+    if (variant) return [variant];
+  }
+
   if (trainReference.includes(':')) {
     const byCanonical: TrainRecord[] = [];
     for (const train of trains.trainsMap.values()) {
@@ -322,6 +329,48 @@ export function resolveTrainReferenceCandidates(core: CoreRuntime, trainReferenc
   }
 
   return [];
+}
+
+function buildTrainAlternateScheduleItem(params: {
+  variant: TrainRecord;
+  activeDate?: string;
+  availableDates?: readonly string[];
+  trainTableFilter: Record<string, { label?: string }>;
+  formatDurationCompact: (minutes: number) => string;
+}): TrainAlternateScheduleItem {
+  const { variant, activeDate, availableDates, trainTableFilter, formatDurationCompact } = params;
+  const stops = variant.stops;
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const departTime = first?.leave ?? 0;
+  const arriveTime = last?.arrive ?? departTime;
+  const durationMinutes = Math.max(0, arriveTime - departTime);
+  const trainTypeLabel = getTrainServiceLabel(
+    { ...variant, filterKeys: [...(variant.filterKeys || [])] },
+    trainTableFilter,
+  );
+  const operatingDates = variant.serviceOperatingDates ?? [];
+  const operatingDateSummary = formatOperatingDateSummary(operatingDates, availableDates) || '其他开行日期';
+  const activeOnQueryDate = Boolean(variant.serviceOriginDates?.length);
+  const queryDateSummary = activeOnQueryDate
+    ? formatTrainServiceSummary(variant, activeDate, true)
+    : undefined;
+  return {
+    trainId: variant.id,
+    trainName: getTrainDisplayName(variant.name, variant.numberFull),
+    trainTypeLabel,
+    ...(variant.type !== undefined ? { trainModelType: variant.type } : {}),
+    originStation: first?.station || '',
+    destinationStation: last?.station || '',
+    departTime,
+    arriveTime,
+    stopCount: stops.length,
+    durationShort: formatDurationCompact(durationMinutes),
+    operatingDates,
+    operatingDateSummary,
+    ...(activeOnQueryDate ? { activeOnQueryDate: true } : {}),
+    ...(queryDateSummary ? { queryDateSummary } : {}),
+  };
 }
 
 /**
@@ -343,6 +392,7 @@ export function buildTrainSearchResult(params: {
     formatDurationCompact,
   } = params;
   const activeDate = core.trains?.activeDate;
+  const availableDates = core.trains?.availableDates;
   const candidates = resolveTrainReferenceCandidates(core, trainReference);
   if (candidates.length === 0) {
     return {
@@ -361,6 +411,7 @@ export function buildTrainSearchResult(params: {
         { ...candidate, filterKeys: [...(candidate.filterKeys || [])] },
         trainTableFilter,
       );
+      const operatingDateSummary = formatOperatingDateSummary(candidate.serviceOperatingDates, availableDates);
       return {
         trainId: candidate.id,
         trainName: getTrainDisplayName(candidate.name, candidate.numberFull),
@@ -374,6 +425,7 @@ export function buildTrainSearchResult(params: {
         stopCount: stops.length,
         durationShort: formatDurationCompact(durationMinutes),
         serviceSummary: formatTrainServiceSummary(candidate, activeDate, true) || `${candidate.network} 时刻表`,
+        ...(operatingDateSummary ? { operatingDateSummary } : {}),
       };
     });
     return {
@@ -394,6 +446,20 @@ export function buildTrainSearchResult(params: {
     };
   }
 
+  const canonicalId = train.canonicalId ?? train.id;
+  const allVariants = core.trains?.trainVariantsByCanonicalId?.get(canonicalId);
+  const otherTimetables = allVariants
+    ? allVariants
+      .filter((variant) => variant.id !== train.id)
+      .map((variant) => buildTrainAlternateScheduleItem({
+        variant,
+        ...(activeDate ? { activeDate } : {}),
+        ...(availableDates ? { availableDates } : {}),
+        trainTableFilter,
+        formatDurationCompact,
+      }))
+    : undefined;
+
   const routeModes = buildRouteDisplayModesForPaths(core, routeResolution.routeResult.paths);
   const infoPayload = buildTrainInfoPayload({
     train,
@@ -401,6 +467,8 @@ export function buildTrainSearchResult(params: {
     routeModes,
     trainTypeLabel,
     ...(activeDate ? { activeDate } : {}),
+    ...(availableDates ? { availableDates } : {}),
+    ...(otherTimetables?.length ? { otherTimetables } : {}),
     formatDuration,
     formatDurationCompact,
   });
@@ -415,7 +483,7 @@ export function buildTrainSearchResult(params: {
     train,
     infoPayload,
     pathSelection,
-    highlightedTrainId: train.id,
+    highlightedTrainId: core.trains?.trainsMap.has(train.id) ? train.id : '',
   };
 }
 
@@ -430,10 +498,11 @@ export function buildTrainSearchResult(params: {
  */
 export function buildTrainPreviewSelection(params: { core: CoreRuntime; trainReference: string }) {
   const { core, trainReference } = params;
-  const train = getTrainByReference(core, trainReference);
-  if (!train) return null;
+  const candidates = resolveTrainReferenceCandidates(core, trainReference);
+  if (candidates.length !== 1) return null;
+  const train = candidates[0]!;
 
-  const routeResolution = resolveTrainRouteResult({ core, train, trainReference });
+  const routeResolution = resolveTrainRouteResult({ core, train, trainReference: train.id });
   if (!routeResolution.routeResult) return null;
 
   return { ...buildDisplayPathSelection({

@@ -1,4 +1,5 @@
 import { getTrainDisplayName } from '../../../core/rules.ts';
+import { diffIsoDays } from '../../../core/codecs.ts';
 /**
  * Search 视图模型纯函数
  * 说明：
@@ -16,7 +17,9 @@ import type {
   InfoTablePayload,
   InfoTrainChoicesPayload,
   InfoTrainPayload,
+  TrainAlternateScheduleItem,
   TrainChoiceItem,
+  TrainQueryDateItem,
 } from '../../presentation/infoTypes.ts';
 
 import type { RouteDisplayModes } from '../../presentation/routeTypes.ts';
@@ -48,8 +51,90 @@ interface TrainInfoPayloadParams {
   routeModes: RouteDisplayModes;
   trainTypeLabel: string;
   activeDate?: string;
+  availableDates?: readonly string[];
+  otherTimetables?: TrainAlternateScheduleItem[];
   formatDuration: (minutes: number) => string;
   formatDurationCompact: (minutes: number) => string;
+}
+
+function formatDateSpanLabel(start: string, end: string): string {
+  if (start === end) return start;
+  return start.slice(0, 4) === end.slice(0, 4)
+    ? `${start} ~ ${end.slice(5)}`
+    : `${start} ~ ${end}`;
+}
+
+/**
+ * 功能：将升序开行日期数组合并为连续日期区间文案数组。
+ * 副作用：无。
+ */
+export function compressOperatingDateRanges(dates: readonly string[]): string[] {
+  if (!dates.length) return [];
+  const ranges: string[] = [];
+  let rangeStart = dates[0]!;
+  let previous = dates[0]!;
+  for (let index = 1; index < dates.length; index += 1) {
+    const current = dates[index]!;
+    if (diffIsoDays(current, previous) === 1) {
+      previous = current;
+      continue;
+    }
+    ranges.push(formatDateSpanLabel(rangeStart, previous));
+    rangeStart = current;
+    previous = current;
+  }
+  ranges.push(formatDateSpanLabel(rangeStart, previous));
+  return ranges;
+}
+
+/**
+ * 功能：生成车次全部开行日期的紧凑摘要文案（识别每日开行及多段区间）。
+ * 副作用：无。
+ */
+export function formatOperatingDateSummary(
+  operatingDates?: readonly string[],
+  availableDates?: readonly string[],
+): string {
+  if (!operatingDates?.length) return '';
+  const ranges = compressOperatingDateRanges(operatingDates);
+  const total = operatingDates.length;
+  const isDaily = Boolean(
+    availableDates && availableDates.length > 1 && total === availableDates.length
+      && operatingDates[0] === availableDates[0]
+      && operatingDates[total - 1] === availableDates[availableDates.length - 1],
+  );
+  if (isDaily && ranges.length === 1) {
+    return `${ranges[0]!}（共 ${total} 天，每日开行）`;
+  }
+  if (ranges.length <= 3) {
+    return `${ranges.join('、')}（共 ${total} 天）`;
+  }
+  return `${ranges.slice(0, 3).join('、')} 等（共 ${total} 天）`;
+}
+
+/**
+ * 功能：构建列车在当前查询日期对应的始发日期列表（按时间先后升序，可能包含多个日期）。
+ * 副作用：无。
+ */
+export function buildTrainQueryDateItems(
+  train: Pick<TrainRecord, 'serviceDayOffsets' | 'serviceOriginDates'>,
+): TrainQueryDateItem[] {
+  const offsets = train.serviceDayOffsets;
+  const originDates = train.serviceOriginDates;
+  if (!offsets?.length || !originDates?.length) return [];
+  const items: TrainQueryDateItem[] = [];
+  const count = Math.min(offsets.length, originDates.length);
+  for (let index = 0; index < count; index += 1) {
+    const dayOffset = offsets[index]!;
+    const originDate = originDates[index]!;
+    items.push({
+      originDate,
+      dayOffset,
+      label: dayOffset === 0 ? '当日始发' : '跨日在途',
+    });
+  }
+  items.sort((left, right) => left.originDate.localeCompare(right.originDate));
+  return items;
 }
 
 /**
@@ -64,14 +149,15 @@ export function formatTrainServiceSummary(
   const originDates = train.serviceOriginDates;
   const offsets = train.serviceDayOffsets;
   if (!originDates?.length || !offsets?.length) return '';
+  const chronological = [...originDates].sort();
   const departsToday = offsets.includes(0);
   const isDisambiguated = Boolean(train.canonicalId && train.id !== train.canonicalId);
   if (!departsToday) {
-    const originText = originDates.join(' / ');
+    const originText = chronological.join('、');
     return activeDate ? `${originText} 始发（${activeDate} 在途/终到）` : `${originText} 始发（当日在途/终到）`;
   }
   if (isDisambiguated || alwaysIncludeOrigin) {
-    return `${originDates[0]!} 始发`;
+    return `${chronological.join('、')} 始发`;
   }
   return '';
 }
@@ -545,6 +631,20 @@ export function buildTrainInfoPayload(params: TrainInfoPayloadParams): InfoTrain
   if (train.type !== undefined) payload.trainModelType = train.type;
   const serviceSummary = formatTrainServiceSummary(train, params.activeDate);
   if (serviceSummary) payload.serviceSummary = serviceSummary;
+  if (params.activeDate) payload.activeDate = params.activeDate;
+  if (params.availableDates?.length) payload.availableDates = params.availableDates;
+  const queryDates = buildTrainQueryDateItems(train);
+  if (queryDates.length > 0) payload.queryDates = queryDates;
+  if (train.serviceOperatingDates?.length) {
+    payload.operatingDates = train.serviceOperatingDates;
+    payload.operatingDateSummary = formatOperatingDateSummary(
+      train.serviceOperatingDates,
+      params.availableDates,
+    );
+  }
+  if (params.otherTimetables?.length) {
+    payload.otherTimetables = params.otherTimetables;
+  }
   return payload;
 }
 

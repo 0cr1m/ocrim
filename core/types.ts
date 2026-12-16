@@ -165,6 +165,8 @@ export interface TrainRecord {
   serviceDayOffsets?: number[];
   /** 与 `serviceDayOffsets` 一一对应的始发 ISO 日期（`YYYY-MM-DD`）。 */
   serviceOriginDates?: string[];
+  /** 多日时刻表中，该时刻表版本在整个开行日历内的全部始发开行 ISO 日期（升序排列）。 */
+  serviceOperatingDates?: readonly string[];
 }
 
 /** 车次字典。 */

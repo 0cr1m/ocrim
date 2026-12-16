@@ -84,6 +84,31 @@ export interface InfoRoutePayload {
   showDirectionArrow: boolean;
 }
 
+/** 列车详情中对应当前查询日期的一条始发日期项。 */
+export interface TrainQueryDateItem {
+  originDate: string;
+  dayOffset: number;
+  label: string;
+}
+
+/** 列车在其它开行日期对应的不同时刻表摘要（可点击切换查看）。 */
+export interface TrainAlternateScheduleItem {
+  trainId: string;
+  trainName: string;
+  trainTypeLabel: string;
+  trainModelType?: string;
+  originStation: string;
+  destinationStation: string;
+  departTime: number;
+  arriveTime: number;
+  stopCount: number;
+  durationShort: string;
+  operatingDates: readonly string[];
+  operatingDateSummary: string;
+  activeOnQueryDate?: boolean;
+  queryDateSummary?: string;
+}
+
 /** 详情面板列车模式。 */
 export interface InfoTrainPayload {
   mode: 'train';
@@ -92,6 +117,12 @@ export interface InfoTrainPayload {
   trainTypeLabel: string;
   trainModelType?: string;
   serviceSummary?: string;
+  activeDate?: string;
+  availableDates?: readonly string[];
+  queryDates?: TrainQueryDateItem[];
+  operatingDates?: readonly string[];
+  operatingDateSummary?: string;
+  otherTimetables?: TrainAlternateScheduleItem[];
   schedule: TrainScheduleDisplayStop[];
   sumdist: string;
   duration: string;
@@ -117,6 +148,7 @@ export interface TrainChoiceItem {
   stopCount: number;
   durationShort: string;
   serviceSummary: string;
+  operatingDateSummary?: string;
 }
 
 /** 详情面板多时刻表选择模式。 */

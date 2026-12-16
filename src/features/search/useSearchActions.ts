@@ -473,7 +473,11 @@ export function useSearchActions(params: SearchActionsParams) {
     setInfo(result.infoPayload);
 
     if (trainLayer?.isVisible?.()) {
-      trainLayer.setHighlightedTrain(result.highlightedTrainId);
+      if (result.highlightedTrainId) {
+        trainLayer.setHighlightedTrain(result.highlightedTrainId);
+      } else {
+        trainLayer.clearHighlightedTrain?.();
+      }
     }
 
     selectionPresentation.presentPathSelection(result.pathSelection, { zoom });

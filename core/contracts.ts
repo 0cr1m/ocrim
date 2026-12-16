@@ -10,7 +10,7 @@ export type ReadonlyData<T> = T extends ReadonlyMap<infer K, infer V>
     : T extends object ? { readonly [K in keyof T]: ReadonlyData<T[K]> } : T;
 
 export type RailCore = ReadonlyData<InternalRailCore>;
-export type TrainsCore = ReadonlyData<InternalTrainsCore>;
+export type TrainsCore = ReadonlyData<Omit<InternalTrainsCore, 'transferCalendar'>>;
 
 /** 铁路数据固定，时刻表通过 replaceTrainsAsync 原子替换；图和缓存留在实例内部。 */
 export interface CoreRuntime {
