@@ -8,31 +8,27 @@
       @go-forward="goInfoForward"
       @close="clearInfo"
     >
-      <div class="info-card-header">
-        <div class="train-heading">
-          <div class="train-heading-top">
-            <button
-              type="button"
-              class="train-highlight-trigger train-code"
-              :aria-label="`恢复 ${trainNameLabel} 线路高亮`"
-              @click="rehighlightCurrentRoute"
-            >
-              <TrainNameText :name="trainNameLabel" />
-            </button>
-            <span v-if="trainTypeLabel" class="train-type-chip">{{ trainTypeLabel }}</span>
-          </div>
-          <button
-            type="button"
-            class="train-highlight-trigger train-heading-bottom"
-            :aria-label="`恢复 ${trainOriginName} 至 ${trainDestinationName} 线路高亮`"
-            @click="rehighlightCurrentRoute"
-          >
-            <span class="train-origin">{{ trainOriginName }}</span>
-            — <span class="train-destination">{{ trainDestinationName }}</span>
-          </button>
-        </div>
+      <div class="info-card-header train-heading-top">
+        <button
+          type="button"
+          class="train-highlight-trigger train-code"
+          :aria-label="`恢复 ${trainNameLabel} 线路高亮`"
+          @click="rehighlightCurrentRoute"
+        >
+          <TrainNameText :name="trainNameLabel" />
+        </button>
+        <span v-if="trainTypeLabel" class="train-type-chip">{{ trainTypeLabel }}</span>
       </div>
     </InfoCardHeader>
+    <button
+      type="button"
+      class="train-highlight-trigger train-heading-bottom"
+      :aria-label="`恢复 ${trainOriginName} 至 ${trainDestinationName} 线路高亮`"
+      @click="rehighlightCurrentRoute"
+    >
+      <span class="train-origin">{{ trainOriginName }}</span>
+      — <span class="train-destination">{{ trainDestinationName }}</span>
+    </button>
     <div class="train-metrics">
       <span class="metric-badge">{{ schedule.length }} 站</span>
       <span class="metric-badge">约 {{ sumdist }} km</span>
@@ -49,21 +45,20 @@
     <div v-if="miniCalendar" class="train-mini-calendar">
       <div class="train-mini-calendar-header">
         <div class="train-mini-calendar-heading">
-          <span class="train-mini-calendar-title">开行日历</span>
           <span class="train-mini-calendar-range">{{ miniCalendar.headerLabel }}</span>
+          <span class="train-mini-calendar-summary">{{ miniCalendar.summaryLabel }}</span>
+          <span v-if="miniCalendar.hasHiddenCarryOverOrigin" class="train-mini-calendar-carryover">含前日在途</span>
         </div>
-        <div class="train-mini-calendar-actions">
-          <span v-if="operatingDates.length > 0" class="train-mini-calendar-count">共 {{ operatingDates.length }} 天</span>
-          <button
-            v-if="miniCalendar.canExpand"
-            type="button"
-            class="train-mini-calendar-toggle"
-            :aria-expanded="showFullCalendar"
-            @click="showFullCalendar = !showFullCalendar"
-          >
-            {{ showFullCalendar ? '收起' : '展开全部' }}
-          </button>
-        </div>
+        <button
+          v-if="miniCalendar.canExpand"
+          type="button"
+          class="train-mini-calendar-toggle"
+          :aria-expanded="showFullCalendar"
+          @click="showFullCalendar = !showFullCalendar"
+        >
+          {{ showFullCalendar ? '收起' : '展开' }}
+          <span class="train-mini-calendar-caret" :class="{ 'is-expanded': showFullCalendar }" aria-hidden="true">▾</span>
+        </button>
       </div>
       <div v-if="activeDate && queryDates.length === 0" class="train-mini-calendar-inactive">
         当前查询日期（{{ activeDate }}）不按此时刻表开行
@@ -73,36 +68,32 @@
       </div>
       <div class="train-mini-calendar-weeks" :class="{ 'is-expanded': showFullCalendar }">
         <div v-for="(week, weekIndex) in miniCalendar.weeks" :key="weekIndex" class="train-mini-calendar-week">
-          <div
+          <button
             v-for="cell in week"
             :key="cell.date"
+            type="button"
             class="train-cal-cell"
             :class="{
               'is-outside': !cell.inDatasetRange,
               'is-operating': cell.isOperating,
+              'is-op-start': cell.isOperatingStart,
+              'is-op-end': cell.isOperatingEnd,
               'is-in-transit': cell.isInTransitOrigin,
               'is-query-date': cell.isQueryDate,
+              'is-interactive': cell.inDatasetRange && canSelectCalendarDate,
             }"
-            :title="cell.tooltip"
+            :disabled="!cell.inDatasetRange || !canSelectCalendarDate"
+            :aria-current="cell.isQueryDate ? 'date' : undefined"
+            :title="cell.inDatasetRange && canSelectCalendarDate ? `${cell.tooltip}（点击切换到该日）` : cell.tooltip"
             :data-date="cell.date"
+            @click="handleCalendarDateClick(cell.date, cell.inDatasetRange)"
           >
             <span class="train-cal-day" :class="{ 'is-month-prefix': cell.showMonthPrefix }">
               {{ cell.showMonthPrefix ? `${cell.month}/${cell.day}` : cell.day }}
             </span>
             <span class="train-cal-dot" :class="{ 'is-visible': cell.isQueryDate }" aria-hidden="true"></span>
-          </div>
+          </button>
         </div>
-      </div>
-      <div class="train-mini-calendar-legend" aria-hidden="true">
-        <span class="train-cal-legend-item">
-          <span class="train-cal-legend-swatch is-operating"></span>开行
-        </span>
-        <span class="train-cal-legend-item">
-          <span class="train-cal-legend-swatch is-in-transit"></span>当日在途/始发
-        </span>
-        <span class="train-cal-legend-item">
-          <span class="train-cal-legend-dot"></span>查询日
-        </span>
       </div>
     </div>
     <div v-if="otherTimetables.length > 0" class="train-other-timetables">
@@ -204,6 +195,10 @@ interface InfoTrainCardProps {
   getMergedTimeline: () => MergedTimelineItem[];
   showWays: (_wayIds: number[]) => void;
   showStation: (_stations: string[][]) => void;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  selectTrainDate?: (_date: string) => void | Promise<void>;
 }
 
 const props = withDefaults(defineProps<InfoTrainCardProps>(), {
@@ -218,6 +213,8 @@ const props = withDefaults(defineProps<InfoTrainCardProps>(), {
   otherTimetables: () => [],
   mouseAt: null,
   temporaryRailgoComparison: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
 });
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const;
@@ -225,6 +222,13 @@ const showFullCalendar = ref(false);
 watch(() => props.operatingDates, () => {
   showFullCalendar.value = false;
 });
+const canSelectCalendarDate = computed(() => (
+  Boolean(props.selectTrainDate) && props.availableDates.length > 1
+));
+const handleCalendarDateClick = (date: string, inDatasetRange: boolean): void => {
+  if (!inDatasetRange || !props.selectTrainDate || props.availableDates.length <= 1) return;
+  void props.selectTrainDate(date);
+};
 
 const miniCalendar = computed(() => {
   if (props.queryDates.length === 0 && props.operatingDates.length === 0) return null;
@@ -254,12 +258,12 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 .train-mini-calendar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 9px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
+  gap: 5px;
+  margin: 8px 0 4px;
+  padding: 7px 0 8px;
+  border-top: 1px solid #eef2f6;
+  border-bottom: 1px solid #eef2f6;
+  background: transparent;
 }
 
 .train-mini-calendar-header {
@@ -267,68 +271,93 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 18px;
 }
 
 .train-mini-calendar-heading {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   min-width: 0;
-}
-
-.train-mini-calendar-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
+  line-height: 1.3;
 }
 
 .train-mini-calendar-range {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e293b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.train-mini-calendar-summary {
   font-size: 11px;
   color: #64748b;
   font-variant-numeric: tabular-nums;
 }
 
-.train-mini-calendar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.train-mini-calendar-count {
-  font-size: 11px;
-  color: #64748b;
-  font-variant-numeric: tabular-nums;
+.train-mini-calendar-carryover {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .train-mini-calendar-toggle {
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
   border: none;
+  border-radius: 6px;
   background: transparent;
-  color: #2563eb;
+  color: #3b82f6;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.train-mini-calendar-toggle:hover {
-  text-decoration: underline;
+.train-mini-calendar-toggle:hover,
+.train-mini-calendar-toggle:focus-visible {
+  background: #eff6ff;
+  color: #1d4ed8;
+  outline: none;
+}
+
+.train-mini-calendar-caret {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 0.16s ease;
+}
+
+.train-mini-calendar-caret.is-expanded {
+  transform: rotate(180deg);
 }
 
 .train-mini-calendar-inactive {
   color: #b45309;
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .train-mini-calendar-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
   text-align: center;
   font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
   color: #94a3b8;
 }
 
@@ -339,33 +368,75 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 }
 
 .train-mini-calendar-weeks.is-expanded {
-  max-height: 224px;
+  max-height: 212px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding: 3px 2px 4px 0;
+  scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 8px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 8px), transparent 100%);
 }
 
 .train-mini-calendar-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: 0;
 }
 
 .train-cal-cell {
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  height: 30px;
-  border: 1.5px solid transparent;
-  border-radius: 6px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   box-sizing: border-box;
+  font: inherit;
   color: #94a3b8;
   user-select: none;
+  cursor: default;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.train-cal-cell::before {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  border-radius: 6px;
+  border: 1.25px solid transparent;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.train-cal-cell.is-interactive {
+  cursor: pointer;
+}
+
+.train-cal-cell.is-interactive:hover,
+.train-cal-cell.is-interactive:focus-visible {
+  outline: none;
+}
+
+.train-cal-cell.is-interactive:not(.is-in-transit):hover::before,
+.train-cal-cell.is-interactive:not(.is-in-transit):focus-visible::before {
+  border-color: #93c5fd;
+}
+
+.train-cal-cell.is-interactive:not(.is-operating):hover::before,
+.train-cal-cell.is-interactive:not(.is-operating):focus-visible::before {
+  background: #eff6ff;
+}
+
+.train-cal-cell.is-interactive:not(.is-operating):hover {
+  color: #1d4ed8;
 }
 
 .train-cal-cell.is-outside {
   color: #cbd5e1;
+  opacity: 0.65;
 }
 
 .train-cal-cell.is-query-date:not(.is-operating) {
@@ -374,20 +445,35 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 }
 
 .train-cal-cell.is-operating {
-  background: #dbeafe;
+  background: #eaf3ff;
   color: #1e40af;
   font-weight: 600;
 }
 
+.train-cal-cell.is-operating.is-op-start {
+  border-top-left-radius: 7px;
+  border-bottom-left-radius: 7px;
+}
+
+.train-cal-cell.is-operating.is-op-end {
+  border-top-right-radius: 7px;
+  border-bottom-right-radius: 7px;
+}
+
 .train-cal-cell.is-in-transit {
-  background: #bfdbfe;
-  border-color: #2563eb;
   color: #1d4ed8;
   font-weight: 800;
 }
 
+.train-cal-cell.is-in-transit::before {
+  border-color: #3b82f6;
+  background: rgba(219, 234, 254, 0.72);
+}
+
 .train-cal-day {
-  font-size: 11px;
+  position: relative;
+  z-index: 1;
+  font-size: 11.5px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -398,52 +484,19 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 }
 
 .train-cal-dot {
-  width: 4px;
-  height: 4px;
+  position: absolute;
+  bottom: 2.5px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 999px;
   background: transparent;
+  pointer-events: none;
 }
 
 .train-cal-dot.is-visible {
-  background: #1d4ed8;
-}
-
-.train-mini-calendar-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding-top: 2px;
-  font-size: 10px;
-  color: #64748b;
-}
-
-.train-cal-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.train-cal-legend-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  box-sizing: border-box;
-}
-
-.train-cal-legend-swatch.is-operating {
-  background: #dbeafe;
-}
-
-.train-cal-legend-swatch.is-in-transit {
-  background: #bfdbfe;
-  border: 1.5px solid #2563eb;
-}
-
-.train-cal-legend-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
   background: #1d4ed8;
 }
 

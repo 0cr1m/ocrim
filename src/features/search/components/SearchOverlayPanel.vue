@@ -52,13 +52,26 @@
       <div v-if="isSearchPage" class="search-page">
         <div class="search-modal-header">
           <h2 class="panel-title">搜索</h2>
-          <button
-            class="close-modal-btn"
-            @click="model.closeSearchModal"
-            aria-label="关闭搜索面板"
-          >
-            <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-          </button>
+          <div class="search-modal-header-actions">
+            <QueryDatePill
+              v-if="showCollapsedDateTrigger"
+              :active-date="model.activeTrainDate"
+              :default-date="model.defaultTrainDate"
+              anchor="search"
+              :is-open="isSearchDatePickerOpen"
+              :can-step-prev="model.canStepTrainDatePrev"
+              :can-step-next="model.canStepTrainDateNext"
+              @open="model.toggleDatePicker('search')"
+              @step="model.stepTrainDate"
+            />
+            <button
+              class="close-modal-btn"
+              @click="model.closeSearchModal"
+              aria-label="关闭搜索面板"
+            >
+              <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="search-input-stack">
@@ -87,6 +100,13 @@
         :train-service-filter-groups="model.trainServiceFilterGroups"
         :random-train-fliter="model.randomTrainFliter"
         :toggle-random-train-filter-key="model.toggleRandomTrainFilterKey"
+        :active-train-date="showCollapsedDateTrigger ? model.activeTrainDate : null"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="isSearchDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
       />
       <RouteSearchTab
         v-else-if="model.searchTab === 'route'"
@@ -129,6 +149,13 @@
         :arrival-time-progress="model.arrivalTimeProgress"
         :arrival-time-error="model.arrivalTimeError"
         :trains-ready="model.trainsReady"
+        :active-train-date="showCollapsedDateTrigger ? model.activeTrainDate : null"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="isSearchDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
       />
       <slot v-if="!isSearchPage" name="loading-notice" />
     </div>
@@ -138,6 +165,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import SearchInput from './SearchInput.vue';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import RouteSearchTab from './RouteSearchTab.vue';
 import TrainSearchTab from './TrainSearchTab.vue';
 import TransferSearchTab from './TransferSearchTab.vue';
@@ -146,6 +174,14 @@ import type { SearchOverlayViewModel } from '../useSearchOverlayViewModel.ts';
 const props = defineProps<{ model: SearchOverlayViewModel }>();
 const isSearchPage = computed(() => props.model.searchTab === 'search');
 const unifiedSearchInputRef = ref<HTMLInputElement | null>(null);
+const showCollapsedDateTrigger = computed(() => (
+  props.model.trainsReady
+  && Boolean(props.model.activeTrainDate)
+  && props.model.availableTrainDates.length > 0
+));
+const isSearchDatePickerOpen = computed(() => (
+  props.model.showDatePicker && props.model.datePickerAnchor === 'search'
+));
 
 /** 功能：保存统一搜索输入框供页签切换聚焦。副作用：同步会话的 DOM 引用。 */
 const bindUnifiedSearchInput = (input: HTMLInputElement | null) => {

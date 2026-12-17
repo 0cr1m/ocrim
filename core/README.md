@@ -59,7 +59,7 @@ Vue 可把实例保存在 `shallowRef`，并自行更新查询结果或时刻表
 | --- | --- |
 | `createCoreFromOsmData(data)` | 创建实例；非法数据抛出错误 |
 | `createCoreFromOsmBytes(bytes, assetPath)` | 从已解压的发布字节创建实例，避免中间对象重复复制 |
-| `replaceTrainsAsync(core, scheduleOrNull, { date?, yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换或清空；多日时刻表按 `date`（默认 `serviceCalendar.defaultDate`）回溯加载当日始发及前日跨夜在途车次实例，并在 `TrainRecord` 附带 `canonicalId`、`serviceDayOffsets`、`serviceOriginDates` 与 `serviceOperatingDates`（同车次在当日存在多套不同时刻表时按 `network:name@YYYY-MM-DD` 拆分独立实例），在视图暴露 `activeDate`/`availableDates`/`trainVariantsByCanonicalId`；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
+| `replaceTrainsAsync(core, scheduleOrNullOrUndefined, { date?, yieldControl?, checkCancelled?, warnLog? }?)` | 异步原子替换、清空或内存切日；多日时刻表首次加载时在核心内部保留全部规范化模板并按 `date`（默认 `serviceCalendar.defaultDate`）物化当日始发及前日跨夜在途车次实例，在 `TrainRecord` 附带 `canonicalId`、`serviceDayOffsets`、`serviceOriginDates` 与 `serviceOperatingDates`（同车次在当日存在多套不同时刻表时按 `network:name@YYYY-MM-DD` 拆分独立实例），在视图暴露 `activeDate`/`availableDates`/`trainVariantsByCanonicalId`；后续传入 `undefined` 并指定 `date` 时直接从已缓存模板在内存中瞬切日期，无需重新解压与规范化；返回只读时刻表或 `null` 的 Promise，成功前保留当前表 |
 | `getTrainByReference(core, reference)` | 唯一 ID 优先；名称歧义或不存在返回 `null` |
 | `queryTrainsByStation(core, groups)` | 查询按顺序经过各站点组的车次；无匹配返回空数组 |
 | `queryTrainsByWayPoint(core, wayId, coordinate, { includeNeighbours? }?)` | 返回 `{ pointProjection, trains }`。坐标可为 `null`。启用合并且有并行轨道时，同时返回以当前路段为方向基准的 `trainsWithNeighbours`。 |

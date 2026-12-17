@@ -8,6 +8,11 @@ import {
   pickManifestAssetDate,
   pickMetadataDate,
 } from '../../data/loadingDates.ts';
+import {
+  getLocalTodayIsoDate,
+  parseIsoDate,
+  resolveDefaultTrainDate,
+} from '../../shared/dateCalendar.ts';
 import type { DataSource, DataSourceFactory } from '../../data/contracts.ts';
 import { replaceTrainsAsync } from '../../../core/index.ts';
 import { createCooperativeScheduler } from '../../platform/cooperativeScheduler.ts';
@@ -30,9 +35,12 @@ interface MapCoreAttachment {
 }
 interface TrainCoreAttachment {
   setCore: (core: CoreRuntime) => void;
+  isVisible?: () => boolean;
+  getHighlightedTrain?: () => string | null;
   clearHighlightedTrain?: () => void;
   clearFeatures?: () => void;
   refreshCurrentFrame?: () => void;
+  setDateInfo?: (info: { activeDate: string | null; isCustomDate?: boolean; interactive?: boolean }) => void;
 }
 
 interface PipelineRuntime {
@@ -64,7 +72,9 @@ interface DataPipelineRuntimeParams {
   mountStyleLayers: () => Promise<void>;
   prepareInitialColorScheme: (schemeName: string) => Promise<void>;
   refreshTrainDependentColorSchemes?: () => Promise<void>;
+  scheduleTrainDependentColorSchemeRefresh?: () => void;
   startTrainLayerTicker: () => void;
+  getTodayIsoDate?: () => string;
 }
 
 function readServiceCalendarDefaultDate(trainData: unknown): string | null {
@@ -73,6 +83,15 @@ function readServiceCalendarDefaultDate(trainData: unknown): string | null {
   if (!serviceCalendar || typeof serviceCalendar !== 'object' || Array.isArray(serviceCalendar)) return null;
   const defaultDate = Reflect.get(serviceCalendar, 'defaultDate');
   return typeof defaultDate === 'string' && defaultDate.trim() ? defaultDate.trim() : null;
+}
+
+function readServiceCalendarDates(trainData: unknown): string[] {
+  if (!trainData || typeof trainData !== 'object' || Array.isArray(trainData)) return [];
+  const serviceCalendar = Reflect.get(trainData, 'serviceCalendar');
+  if (!serviceCalendar || typeof serviceCalendar !== 'object' || Array.isArray(serviceCalendar)) return [];
+  const dates = Reflect.get(serviceCalendar, 'dates');
+  if (!Array.isArray(dates)) return [];
+  return dates.filter((item): item is string => typeof item === 'string' && parseIsoDate(item) !== null);
 }
 
 /**
@@ -87,6 +106,7 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
   let trainJob: Promise<void> | null = null;
   let isSwitchingTrainDate = false;
   let rememberedDefaultTrainDate: string | null = null;
+  let rememberedTrainDataFetchDate: string | null = null;
   const {
     createDataLoader,
     dataLoaderService,
@@ -105,22 +125,33 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     mountStyleLayers,
     prepareInitialColorScheme,
     refreshTrainDependentColorSchemes,
+    scheduleTrainDependentColorSchemeRefresh,
     startTrainLayerTicker,
+    getTodayIsoDate = getLocalTodayIsoDate,
   } = params;
 
   const publishTrainScheduleCalendar = (
     core: CoreRuntime,
     fallbackDefaultDate: string | null,
+    fallbackDataFetchDate?: string | null,
   ): void => {
     const activeDate = core.trains?.activeDate ?? fallbackDefaultDate ?? null;
     const defaultDate = fallbackDefaultDate ?? rememberedDefaultTrainDate ?? activeDate;
     if (defaultDate) rememberedDefaultTrainDate = defaultDate;
+    const dataFetchDate = fallbackDataFetchDate ?? rememberedTrainDataFetchDate ?? defaultDate;
+    if (dataFetchDate) rememberedTrainDataFetchDate = dataFetchDate;
     const availableDates = core.trains?.availableDates?.length
       ? [...core.trains.availableDates]
       : (activeDate ? [activeDate] : []);
+    activeRuntime?.trainLayer.setDateInfo?.({
+      activeDate,
+      isCustomDate: Boolean(activeDate && defaultDate && activeDate !== defaultDate),
+      interactive: availableDates.length > 0,
+    });
     params.onTrainScheduleChanged?.({
       activeDate,
       defaultDate,
+      dataFetchDate,
       availableDates,
     });
   };
@@ -263,12 +294,21 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     if (!trainData) {
       throw new Error('列车数据加载失败');
     }
-    const metadataDate = pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']);
+    const metadataDate = pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']) || null;
     const calendarDefaultDate = readServiceCalendarDefaultDate(trainData) ?? metadataDate;
-    setLoadingDataDate?.('trains', calendarDefaultDate);
+    const availableDates = readServiceCalendarDates(trainData);
+    const dataFetchDate = pickMetadataDate(trainData, ['dataFetchDate']) || calendarDefaultDate;
+    const initialDefaultDate = resolveDefaultTrainDate({
+      today: getTodayIsoDate(),
+      publishDate: dataFetchDate,
+      availableDates,
+      fallbackDate: calendarDefaultDate,
+    });
+    setLoadingDataDate?.('trains', dataFetchDate);
     params.onTrainLoadingState?.({ status: 'loading', message: '正在准备车次索引...' });
     try {
       await replaceTrainsAsync(runtime.core, trainData, {
+        ...(availableDates.length > 0 && initialDefaultDate ? { date: initialDefaultDate } : {}),
         yieldControl: createCooperativeScheduler(signal, () => runtime.mapRuntime.hasActiveInteraction?.() ?? false),
         checkCancelled: () => throwIfCancelled(signal),
       });
@@ -277,21 +317,21 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
       // 成功、规范化失败和取消均释放原始表；重试不会重复使用失败候选。
       runtime.dataLoader.releaseTrainDataCache();
     }
-    publishTrainScheduleCalendar(runtime.core, calendarDefaultDate);
+    publishTrainScheduleCalendar(runtime.core, initialDefaultDate ?? calendarDefaultDate, dataFetchDate);
     logElapsed('所有车次数据加载完成');
     debugLog('-'.repeat(50));
   };
 
   /**
-   * 功能：按指定开行日期重新加载列车时刻表并刷新依赖车次的图层状态。
-   * 副作用：从数据加载器重新读取原始时刻表、原子替换 `core.trains`、清理并重绘列车图层、刷新受影响配色方案。
+   * 功能：按指定开行日期在内存中瞬切列车时刻表，并分层非阻塞更新列车图层与依赖车次的配色方案。
+   * 副作用：从核心已缓存的多日模板物化目标日期 `core.trains`、仅当列车图层可见时平滑重绘当前帧、异步调度受影响配色方案刷新。
    */
   const switchTrainDate = async (date: string): Promise<void> => {
     const runtime = activeRuntime;
     if (!runtime || !runtime.core.trains) {
       throw new Error('车次数据尚未准备好，无法切换日期');
     }
-    if (trainJob || isSwitchingTrainDate) {
+    if (trainJob && !isSwitchingTrainDate) {
       throw new Error('车次数据正在加载中，请稍后再试');
     }
     const signal = params.getSignal?.();
@@ -299,47 +339,30 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
 
     isSwitchingTrainDate = true;
     const task = (async () => {
-      updateLoadingStatusText(`正在读取 ${date} 时刻表...`);
-      await awaitWithSignal(waitForNextPaint(signal), signal);
+      await replaceTrainsAsync(runtime.core, undefined, {
+        date,
+        checkCancelled: () => throwIfCancelled(signal),
+      });
       throwIfCancelled(signal);
 
-      const trainData = await awaitWithSignal(runtime.dataLoader.fetchTrainData(), signal);
-      throwIfCancelled(signal);
-      if (!trainData) {
-        throw new Error('列车数据加载失败');
+      const highlightedTrainId = runtime.trainLayer.getHighlightedTrain?.() ?? null;
+      if (highlightedTrainId && !runtime.core.trains?.trainsMap.has(highlightedTrainId)) {
+        runtime.trainLayer.clearHighlightedTrain?.();
       }
-      const metadataDate = pickMetadataDate(trainData, ['trainScheduleDate', 'dataFetchDate']);
-      const calendarDefaultDate = readServiceCalendarDefaultDate(trainData) ?? metadataDate;
-
-      updateLoadingStatusText(`正在切换到 ${date} 时刻表...`);
-      await awaitWithSignal(waitForNextPaint(signal), signal);
-      throwIfCancelled(signal);
-
-      try {
-        await replaceTrainsAsync(runtime.core, trainData, {
-          date,
-          yieldControl: createCooperativeScheduler(signal, () => runtime.mapRuntime.hasActiveInteraction?.() ?? false),
-          checkCancelled: () => throwIfCancelled(signal),
-        });
-        throwIfCancelled(signal);
-      } finally {
-        runtime.dataLoader.releaseTrainDataCache();
+      if (runtime.trainLayer.isVisible?.()) {
+        runtime.trainLayer.refreshCurrentFrame?.();
       }
 
-      runtime.trainLayer.clearHighlightedTrain?.();
-      runtime.trainLayer.clearFeatures?.();
-      runtime.trainLayer.refreshCurrentFrame?.();
-
-      if (refreshTrainDependentColorSchemes) {
+      if (scheduleTrainDependentColorSchemeRefresh) {
+        scheduleTrainDependentColorSchemeRefresh();
+      } else if (refreshTrainDependentColorSchemes) {
         await awaitWithSignal(refreshTrainDependentColorSchemes(), signal);
         throwIfCancelled(signal);
       }
 
       const activeDate = runtime.core.trains?.activeDate ?? date;
       setLoadingDataDate?.('trains', activeDate);
-      publishTrainScheduleCalendar(runtime.core, calendarDefaultDate);
-      runtime.mapRuntime.refresh();
-      updateLoadingStatusText(`已切换到 ${activeDate} 时刻表`);
+      publishTrainScheduleCalendar(runtime.core, rememberedDefaultTrainDate);
     })().finally(() => {
       isSwitchingTrainDate = false;
       if (trainJob === task) trainJob = null;
@@ -383,6 +406,7 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     trainJob = null;
     isSwitchingTrainDate = false;
     rememberedDefaultTrainDate = null;
+    rememberedTrainDataFetchDate = null;
     const signal = params.getSignal?.();
     const runtime = await initializeRailRuntime(signal);
     throwIfCancelled(signal);

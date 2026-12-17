@@ -8,7 +8,7 @@ import type {
   TransferTrainLeg, TransferRouteIdMode,
 } from '../../../core/index.ts';
 
-import type { InfoTransferPayload } from '../../presentation/infoTypes.ts';
+import type { InfoTransferPayload, TransferQueryParamsSnapshot } from '../../presentation/infoTypes.ts';
 
 import type { TransferTimelineItem, PresentedTransferResult } from '../../presentation/transferTypes.ts';
 
@@ -338,7 +338,8 @@ export function buildTransferInfoPayload(
   toStation: string,
   fromStationIds: string[],
   toStationIds: string[],
-  result: TransferResultWithTimeline[]
+  result: TransferResultWithTimeline[],
+  transferQueryParams?: TransferQueryParamsSnapshot,
 ): InfoTransferPayload {
   return {
     mode: 'transfer',
@@ -346,6 +347,7 @@ export function buildTransferInfoPayload(
     toStation: getStationDisplayName(toStation),
     fromStationIds: [...new Set(fromStationIds)],
     toStationIds: [...new Set(toStationIds)],
+    ...(transferQueryParams ? { transferQueryParams } : {}),
     result,
   };
 }

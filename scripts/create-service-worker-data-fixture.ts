@@ -50,6 +50,7 @@ function assertNoExistingData(directory: string): void {
  * 副作用：无；线路使用正式的 0.1 米差分编码。
  */
 function buildFixtureData() {
+  const fixtureRundays = Array.from({ length: 16 }, (_, offset) => `202610${String(offset + 1).padStart(2, '0')}`);
   return {
     'OSM.json': {
       metadata: { fixture: true, dataFetchDate: '2026-10-01' },
@@ -75,10 +76,10 @@ function buildFixtureData() {
       },
     },
     'trains.json': {
-      metadata: { fixture: true, trainScheduleDate: '2026-10-01' },
+      metadata: { fixture: true, dataFetchDate: '2026-10-01', trainScheduleDate: '2026-10-01' },
       'CR:G1': {
         id: 'CR:G1', name: 'G1', network: 'CR', type: 'CR400AF',
-        rundays: ['20261001', '20261002'],
+        rundays: fixtureRundays,
         stops: [
           { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00' },
           { station: '乙站', stationId: 'CR:乙站', arrive: '08:10', leave: '08:10' },
@@ -87,7 +88,7 @@ function buildFixtureData() {
       },
       'CR:G2': {
         id: 'CR:G2', name: 'G2', network: 'CR', type: 'CR400BF',
-        rundays: ['20261002'],
+        rundays: ['20261015'],
         stops: [
           { station: '乙站', stationId: 'CR:乙站', arrive: '09:00', leave: '09:00' },
           { station: '甲站', stationId: 'CR:甲站', arrive: '09:10', leave: '09:10' },

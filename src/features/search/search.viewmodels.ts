@@ -502,6 +502,7 @@ export function buildStationTableInfoPayload(
       .join(' - '),
     mode: 'table',
     trainTable,
+    queryStations: stations.map((group) => [...group]),
     tableMode: stations.length === 1 ? 'station' : 'multistation',
     stationInfoById: queryMeta.stationInfoById || {},
     stationQueryGroups,
@@ -616,6 +617,7 @@ export function buildTrainInfoPayload(params: TrainInfoPayloadParams): InfoTrain
   const payload: InfoTrainPayload = {
     mode: 'train',
     trainId: train.id,
+    canonicalId: train.canonicalId ?? train.id,
     trainName: getTrainDisplayName(train.name, train.numberFull),
     trainTypeLabel,
     schedule,

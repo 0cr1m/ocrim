@@ -1,6 +1,7 @@
 <template>
   <div class="info-card">
     <InfoCardHeader
+      row-class="station-card-header"
       :can-go-back="canGoInfoBack"
       :can-go-forward="canGoInfoForward"
       @go-back="goInfoBack"
@@ -11,10 +12,28 @@
         <div class="train-choices-heading">
           <div class="train-choices-title">选择时刻表 · {{ choicesInfo.query }}</div>
           <div class="train-choices-subtitle">
-            {{ choicesInfo.activeDate ? `${choicesInfo.activeDate} ` : '' }}共有 {{ choicesInfo.choices.length }} 套不同时刻表，请选择查看：
+            <template v-if="choicesInfo.choices.length > 0">
+              {{ choicesInfo.activeDate ? `${choicesInfo.activeDate} ` : '' }}共有 {{ choicesInfo.choices.length }} 套不同时刻表，请选择查看：
+            </template>
+            <template v-else>
+              {{ choicesInfo.activeDate ? `${choicesInfo.activeDate} ` : '' }}暂无匹配开行时刻表
+            </template>
           </div>
         </div>
       </div>
+      <template #actions>
+        <QueryDatePill
+          v-if="activeTrainDate"
+          :active-date="activeTrainDate"
+          :default-date="defaultTrainDate"
+          anchor="search"
+          variant="header-control"
+          compact
+          :show-steppers="false"
+          :is-open="isDatePickerOpen"
+          @open="toggleDatePicker('search')"
+        />
+      </template>
     </InfoCardHeader>
 
     <div class="card-list train-choices-list">
@@ -59,6 +78,7 @@
 import { formatTime } from '../../../shared/formatters.ts';
 import { getRelativeDayOffset, normalizeDisplayName } from './infoCardViewHelpers.ts';
 import InfoCardHeader from './InfoCardHeader.vue';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import TrainNameText from './TrainNameText.vue';
 import type { InfoTrainChoicesPayload } from '../../../presentation/infoTypes.ts';
 
@@ -73,10 +93,24 @@ interface InfoTrainChoicesCardProps {
   trainTableMouseEnterHandler: (_trainId: string) => void;
   trainTableMouseLeaveHandler: () => void;
   showTrain: (_trainReference: string, _zoom: boolean) => void | Promise<void>;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  canStepTrainDatePrev?: boolean;
+  canStepTrainDateNext?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (_deltaDays: number) => void | Promise<void>;
 }
 
 withDefaults(defineProps<InfoTrainChoicesCardProps>(), {
   mouseAt: null,
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  canStepTrainDatePrev: false,
+  canStepTrainDateNext: false,
+  toggleDatePicker: () => undefined,
+  stepTrainDate: () => undefined,
 });
 </script>
 

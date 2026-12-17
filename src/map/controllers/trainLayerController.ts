@@ -13,6 +13,7 @@ import type { CoreRuntime } from '../../../core/index.ts';
 import type { TrainPosition } from '../../../core/index.ts';
 import { TRAIN_LAYER_FRAME_INTERVAL_MS } from '../config/runtimeConfig.ts';
 import { createBrowserPlaybackEnvironment, type PlaybackClock } from '../../platform/playbackEnvironment.ts';
+import { formatChineseWeekday, formatIsoDateShort } from '../../shared/formatters.ts';
 const TRAIN_LAYER_FEATURE_RETENTION_MS = 15 * 1000;
 
 /** 列车点位频繁移动，绘制时一次性筛选视口范围，省去每个点的空间索引更新。 */
@@ -46,6 +47,12 @@ function formatTrainLayerTime(minutes: number): string {
   const mm = m < 10 ? '0' + m : String(m);
   const ss = s < 10 ? '0' + s : String(s);
   return `${hh}:${mm}:${ss}`;
+}
+
+export interface TrainLayerDateInfo {
+  activeDate: string | null;
+  isCustomDate?: boolean;
+  interactive?: boolean;
 }
 
 interface TrainLayerControllerParams {
@@ -101,9 +108,15 @@ export class TrainLayerController {
   timeControlsContainer: HTMLDivElement;
   timeSlider: HTMLInputElement;
   timeSliderToggleButton: HTMLButtonElement;
+  speedLabel: HTMLSpanElement;
+  dateButton: HTMLButtonElement;
+  dateTextLabel: HTMLSpanElement;
+  dateWeekdayLabel: HTMLSpanElement;
   timeLabel: HTMLSpanElement;
   control: Control;
   visibilityChangeListener: (() => void) | null;
+  dateClickHandler: (() => void) | null;
+  midnightCrossHandler: ((deltaDays: 1 | -1) => void) | null;
 
   /**
    * @param {TrainLayerControllerParams} params 样式能力与可选播放时钟、页面显隐读取。
@@ -126,6 +139,8 @@ export class TrainLayerController {
     this.controlHostElement = null;
     this.isMountedAsOlControl = false;
     this.visibilityChangeListener = null;
+    this.dateClickHandler = null;
+    this.midnightCrossHandler = null;
     this.trainLayerTimeFactorMap = [0, 1, 2, 5, 10, 20, 50, 100, 200, 500];
 
     this.layer = new VectorLayer({
@@ -165,9 +180,59 @@ export class TrainLayerController {
       this.tick(true, nextTime);
     });
 
+    this.speedLabel = document.createElement('span');
+    this.speedLabel.className = 'ol-control-time-speed';
+    this.speedLabel.innerText = '1x';
+
+    const divider = document.createElement('span');
+    divider.className = 'ol-control-time-divider';
+    divider.setAttribute('aria-hidden', 'true');
+
+    const clockGroup = document.createElement('div');
+    clockGroup.className = 'ol-control-time-clock-group';
+
+    this.dateButton = document.createElement('button');
+    this.dateButton.type = 'button';
+    this.dateButton.className = 'ol-control-time-date-btn';
+    this.dateButton.setAttribute('data-date-picker-trigger', 'train');
+    this.dateButton.setAttribute('aria-controls', 'date-picker-panel');
+    this.dateButton.setAttribute('aria-expanded', 'false');
+    this.dateButton.setAttribute('aria-label', '切换列车图层日期');
+    this.dateButton.style.display = 'none';
+    const dateSwap = document.createElement('span');
+    dateSwap.className = 'ol-control-time-date-swap';
+    this.dateTextLabel = document.createElement('span');
+    this.dateTextLabel.className = 'ol-control-time-date-primary';
+    this.dateWeekdayLabel = document.createElement('span');
+    this.dateWeekdayLabel.className = 'ol-control-time-date-weekday';
+    this.dateWeekdayLabel.setAttribute('aria-hidden', 'true');
+    dateSwap.appendChild(this.dateTextLabel);
+    dateSwap.appendChild(this.dateWeekdayLabel);
+    this.dateButton.appendChild(dateSwap);
+    this.dateButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.dateClickHandler?.();
+    });
+
+    this.timeSliderToggleButton = document.createElement('button');
+    this.timeSliderToggleButton.type = 'button';
+    this.timeSliderToggleButton.className = 'ol-control-time-text-btn';
+    this.timeSliderToggleButton.setAttribute('aria-controls', this.timeSlider.id);
+    this.timeSliderToggleButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const isVisible = this.timeSlider.style.display === 'none';
+      this.timeSlider.style.display = isVisible ? '' : 'none';
+      this.syncTimeSliderToggleButton(isVisible);
+    });
+
     this.timeLabel = document.createElement('span');
     this.timeLabel.className = 'ol-control-time-text';
     this.timeLabel.innerText = '--:--:--';
+    this.timeSliderToggleButton.appendChild(this.timeLabel);
+    this.syncTimeSliderToggleButton(false);
+
+    clockGroup.appendChild(this.dateButton);
+    clockGroup.appendChild(this.timeSliderToggleButton);
 
     const buttonL = this.createControlButton('rewind.svg', '减慢列车回放', () => {
       this.trainLayerTimeFactorLevel = Math.max(
@@ -184,13 +249,6 @@ export class TrainLayerController {
         this.trainLayerTimeFactorMap.length - 1,
       );
     });
-    this.timeSliderToggleButton = this.createControlButton('clock.svg', '显示时间滑块', () => {
-      const isVisible = this.timeSlider.style.display === 'none';
-      this.timeSlider.style.display = isVisible ? '' : 'none';
-      this.syncTimeSliderToggleButton(isVisible);
-    });
-    this.timeSliderToggleButton.setAttribute('aria-controls', this.timeSlider.id);
-    this.syncTimeSliderToggleButton(false);
 
     this.controlElement.appendChild(this.timeSlider);
     this.controlElement.appendChild(this.timeControlsContainer);
@@ -199,8 +257,9 @@ export class TrainLayerController {
     this.timeControlsContainer.appendChild(buttonL);
     this.timeControlsContainer.appendChild(buttonM);
     this.timeControlsContainer.appendChild(buttonR);
-    this.timeControlsContainer.appendChild(this.timeSliderToggleButton);
-    this.timeControlsContainer.appendChild(this.timeLabel);
+    this.timeControlsContainer.appendChild(this.speedLabel);
+    this.timeControlsContainer.appendChild(divider);
+    this.timeControlsContainer.appendChild(clockGroup);
 
     this.control = new Control({ element: this.controlElement });
   }
@@ -248,6 +307,7 @@ export class TrainLayerController {
     this.timeSliderToggleButton.setAttribute('aria-expanded', String(isVisible));
     this.timeSliderToggleButton.setAttribute('aria-label', label);
     this.timeSliderToggleButton.title = label;
+    this.timeSliderToggleButton.classList?.toggle('is-open', isVisible);
   }
 
   /**
@@ -338,6 +398,76 @@ export class TrainLayerController {
     this.tick(true, null);
     this.visibilityChangeListener?.();
     return this.trainLayerVisible;
+  }
+
+  /**
+   * 功能：设置列车图层底部日期胶囊文案与交互态。
+   * 副作用：更新日期按钮的文案、显示状态与可访问属性。
+   */
+  setDateInfo(info: TrainLayerDateInfo): void {
+    if (!this.dateButton) return;
+    if (!info.activeDate) {
+      this.dateButton.style.display = 'none';
+      if (this.dateTextLabel) this.dateTextLabel.textContent = '';
+      if (this.dateWeekdayLabel) this.dateWeekdayLabel.textContent = '';
+      this.dateButton.removeAttribute('data-active-date');
+      this.dateButton.classList.remove('has-custom-date', 'has-weekday');
+      return;
+    }
+    const shortLabel = formatIsoDateShort(info.activeDate);
+    const weekdayLabel = formatChineseWeekday(info.activeDate);
+    this.dateButton.style.display = '';
+    if (this.dateTextLabel) this.dateTextLabel.textContent = shortLabel;
+    if (this.dateWeekdayLabel) this.dateWeekdayLabel.textContent = weekdayLabel;
+    this.dateButton.setAttribute('data-active-date', info.activeDate);
+    this.dateButton.classList.toggle('has-custom-date', Boolean(info.isCustomDate));
+    this.dateButton.classList.toggle('has-weekday', Boolean(weekdayLabel));
+    const interactive = info.interactive !== false;
+    this.dateButton.disabled = !interactive;
+    const dateWithWeekday = weekdayLabel ? `${info.activeDate} ${weekdayLabel}` : info.activeDate;
+    const tooltip = interactive
+      ? `切换开行日期（当前：${dateWithWeekday}）`
+      : `当前开行日期：${dateWithWeekday}`;
+    this.dateButton.title = tooltip;
+    this.dateButton.setAttribute('aria-label', tooltip);
+  }
+
+  /**
+   * 功能：同步底部日期按钮的日期浮层展开态。
+   * 副作用：更新按钮 `aria-expanded` 与激活样式。
+   */
+  setDatePickerOpen(open: boolean): void {
+    if (open && this.timeSlider && this.timeSlider.style.display !== 'none') {
+      this.timeSlider.style.display = 'none';
+      this.syncTimeSliderToggleButton(false);
+    }
+    if (!this.dateButton) return;
+    this.dateButton.setAttribute('aria-expanded', String(open));
+    this.dateButton.classList.toggle('is-open', open);
+  }
+
+  /**
+   * 功能：注册点击底部日期按钮的回调，传入 null 解绑。
+   * 副作用：替换内部回调引用。
+   */
+  setDateClickHandler(handler: (() => void) | null): void {
+    this.dateClickHandler = handler;
+  }
+
+  /**
+   * 功能：注册回放跨过午夜（00:00 / 24:00）时的切日回调，传入 null 解绑。
+   * 副作用：替换内部回调引用。
+   */
+  setMidnightCrossHandler(handler: ((deltaDays: 1 | -1) => void) | null): void {
+    this.midnightCrossHandler = handler;
+  }
+
+  /**
+   * 功能：读取当前高亮过滤的车次 ID。
+   * 副作用：无。
+   */
+  getHighlightedTrain(): string | null {
+    return this.trainHighLight;
   }
 
   /**
@@ -445,14 +575,25 @@ export class TrainLayerController {
       const factor = this.trainLayerTimeFactor();
       if (factor !== 0) {
         const deltaMinutes = factor * (now - this.lastUpdateTime) / 60000;
-        this.trainLayerTime += deltaMinutes;
-        this.trainLayerTime = (this.trainLayerTime % 1440 + 1440) % 1440;
+        const rawNext = this.trainLayerTime + deltaMinutes;
+        const crossedDays = rawNext >= 1440 ? 1 : rawNext < 0 ? -1 : 0;
+        this.trainLayerTime = (rawNext % 1440 + 1440) % 1440;
+        if (crossedDays !== 0) {
+          this.midnightCrossHandler?.(crossedDays);
+        }
       }
     }
 
     const shouldCheckRefresh = init || forceRefresh || (now - this.lastUpdateTime >= TRAIN_LAYER_FRAME_INTERVAL_MS);
     this.lastUpdateTime = now;
-    this.timeLabel.innerText = `${formatScale(this.trainLayerTimeFactor())} ${formatTrainLayerTime(this.trainLayerTime)}`;
+    const scaleText = `${this.trainLayerTimeFactor()}x`;
+    const clockText = formatTrainLayerTime(this.trainLayerTime);
+    if (this.speedLabel) {
+      this.speedLabel.innerText = scaleText;
+      this.timeLabel.innerText = clockText;
+    } else {
+      this.timeLabel.innerText = `${formatScale(this.trainLayerTimeFactor())} ${clockText}`;
+    }
     this.timeSlider.value = String(this.trainLayerTime);
     this.timeSlider.setAttribute('aria-valuetext', formatTrainLayerTime(this.trainLayerTime));
     if (!this.trainLayerVisible || this.isPageHidden()) {
@@ -661,6 +802,8 @@ export class TrainLayerController {
     this.trainLayerVisible = false;
     this.visibilityChangeListener?.();
     this.visibilityChangeListener = null;
+    this.dateClickHandler = null;
+    this.midnightCrossHandler = null;
     this.clearHighlightedTrain();
     this.clearFeatures();
     if (this.map && this.control && this.isMountedAsOlControl) {

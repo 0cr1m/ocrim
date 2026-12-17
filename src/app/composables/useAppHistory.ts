@@ -202,6 +202,27 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
   };
 
   /**
+   * 功能：在不新增历史记录且不关闭搜索面板的前提下，就地替换当前详情载荷（例如切日后的实时刷新）。
+   * 副作用：更新 `info` 及对应历史槽位中的载荷。
+   */
+  const replaceCurrentInfo = (payload: AppInfoPayload) => {
+    info.value = payload;
+    if (isRouteLikeInfoPayload(payload) && typeof payload.routeDetailLevel === 'number') {
+      routeDetailLevel.value = payload.routeDetailLevel;
+    }
+    const targetIndex = isInfoHistoryEntry(infoHistoryEntries.value[infoHistoryIndex.value])
+      ? infoHistoryIndex.value
+      : (isInfoHistoryEntry(infoHistoryEntries.value[displayedInfoHistoryIndex])
+        ? displayedInfoHistoryIndex
+        : -1);
+    if (targetIndex >= 0) {
+      const nextEntries = [...infoHistoryEntries.value];
+      nextEntries[targetIndex] = payload;
+      infoHistoryEntries.value = nextEntries;
+    }
+  };
+
+  /**
    * @param {string} text
    * @returns {void}
    */
@@ -343,6 +364,7 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
     disableSearchModalRestore,
     closeSearchModalForInfoTransition,
     setInfo,
+    replaceCurrentInfo,
     setInfoText,
     clearInfo,
     goInfoBack,

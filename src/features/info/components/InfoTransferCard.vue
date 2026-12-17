@@ -9,7 +9,20 @@
     >
       <div class="info-card-header">{{ fromStation }} → {{ toStation }}</div>
     </InfoCardHeader>
-    <div class="info-card-item">搜索到 {{ result.length }} 条中转方案</div>
+    <div class="info-card-item transfer-result-header-bar">
+      <span>搜索到 {{ result.length }} 条中转方案</span>
+      <QueryDatePill
+        v-if="activeTrainDate"
+        :active-date="activeTrainDate"
+        :default-date="defaultTrainDate"
+        anchor="search"
+        :is-open="isDatePickerOpen"
+        :can-step-prev="canStepTrainDatePrev"
+        :can-step-next="canStepTrainDateNext"
+        @open="toggleDatePicker('search')"
+        @step="stepTrainDate"
+      />
+    </div>
     <div v-for="(item, idx) in result" :key="idx" class="transfer-result-item"
          @mouseenter="transferTableMouseEnterHandler(item)"
          @mouseleave="transferTableMouseLeaveHandler()">
@@ -62,6 +75,7 @@
 <script setup lang="ts">
 import { formatTimeInHTML } from '../../../shared/formatters.ts';
 import InfoCardHeader from './InfoCardHeader.vue';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import TimelineView from './TimelineView.vue';
 import type {
   RoutePathItem,
@@ -88,9 +102,24 @@ interface InfoTransferCardProps {
     _transferTrainItem: { trainId?: string; paths?: readonly (readonly RoutePathItem[])[] } | undefined
   ) => void;
   transferTrainMouseLeaveHandler: (_transferInfo: TransferResultWithTimeline) => void;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  canStepTrainDatePrev?: boolean;
+  canStepTrainDateNext?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (_deltaDays: number) => void | Promise<void>;
 }
 
-defineProps<InfoTransferCardProps>();
+withDefaults(defineProps<InfoTransferCardProps>(), {
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  canStepTrainDatePrev: false,
+  canStepTrainDateNext: false,
+  toggleDatePicker: () => undefined,
+  stepTrainDate: () => undefined,
+});
 
 const getTransferArriveTime = (item: TransferResultWithTimeline): number => {
   if (item.arrive !== null && item.arrive !== undefined) return item.arrive;

@@ -6,6 +6,7 @@ import VectorSource from 'ol/source/Vector.js';
 import Feature from 'ol/Feature.js';
 import type BaseLayer from 'ol/layer/Base.js';
 import { defaults as defaultControls } from 'ol/control.js';
+import ScaleLine from 'ol/control/ScaleLine.js';
 
 import type { ArrowGroup, FocusHighlightOptions, MapPresentationPort, WayHighlightOptions } from './ports.ts';
 import type { RoutePathSelection } from '../presentation/routeTypes.ts';
@@ -124,6 +125,8 @@ export class OLMap implements MapPresentationPort {
     if (trainLayer) runtimeLayers.push(trainLayer);
     if (locationLayer) runtimeLayers.push(locationLayer);
 
+    const scaleSlot = document.querySelector<HTMLElement>('[data-map-scale-slot]');
+
     this.olmap = new olMap({
       target: 'map',
       layers: runtimeLayers,
@@ -138,7 +141,14 @@ export class OLMap implements MapPresentationPort {
           collapsible: true, collapsed: true, tipLabel: '数据来源',
           target: document.querySelector<HTMLElement>('[data-map-attribution-slot]') || undefined,
         },
-      }),
+      }).extend([
+        new ScaleLine({
+          units: 'metric',
+          minWidth: 64,
+          maxWidth: 112,
+          ...(scaleSlot ? { target: scaleSlot } : {}),
+        }),
+      ]),
     });
 
     this.trainController?.attachToMap(this.olmap);

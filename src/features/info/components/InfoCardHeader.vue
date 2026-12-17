@@ -2,6 +2,7 @@
   <div :class="['info-card-header-row', rowClass]">
     <slot></slot>
     <div class="info-card-controls">
+      <slot name="actions"></slot>
       <button class="info-nav-btn" :disabled="!canGoBack" title="后退" @click="emit('go-back')">
         <svg viewBox="0 0 24 24" class="nav-icon"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
       </button>

@@ -123,13 +123,18 @@ body {
 .ol-control-toolbar button {
   width: 20px;
   height: 20px;
+  padding: 0;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
   background-color: black;
   mask-size: contain;
   -webkit-mask-size: contain;
   mask-repeat: no-repeat;
   -webkit-mask-repeat: no-repeat;
-  background-size: cover;
-  background-position: center;
+  mask-position: center;
+  -webkit-mask-position: center;
+  cursor: pointer;
   z-index: 999;
 }
 
@@ -196,38 +201,164 @@ body {
   /* 布局与外观 */
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
-  padding: 10px 14px;
-  border-radius: 14px;
+  padding: 9px 14px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
   display: flex; /* 开启Flex布局实现横向排列 */
   align-items: center; /* 垂直居中 */
-  gap: 12px; /* 控件之间的间距 */
+  gap: 10px; /* 控件之间的间距 */
   margin-left: auto;
   margin-top: 0;
 }
 
-.ol-control-time-container button {
+.ol-control-time-container button:not(.ol-control-time-date-btn):not(.ol-control-time-text-btn) {
   width: 20px;
   height: 20px;
+  padding: 0;
+  border: none;
+  appearance: none;
+  -webkit-appearance: none;
   background-color: #0f172a;
   mask-size: contain;
   -webkit-mask-size: contain;
   mask-repeat: no-repeat;
   -webkit-mask-repeat: no-repeat;
-  background-size: cover;
-  background-position: center;
+  mask-position: center;
+  -webkit-mask-position: center;
+  cursor: pointer;
   z-index: auto;
   transition: background-color 0.18s ease, transform 0.18s ease;
 }
-.ol-control-time-container button:hover,
-.ol-control-time-container button:focus-visible {
+.ol-control-time-container button:not(.ol-control-time-date-btn):not(.ol-control-time-text-btn):hover,
+.ol-control-time-container button:not(.ol-control-time-date-btn):not(.ol-control-time-text-btn):focus-visible {
   background-color: #2563eb;
   outline: none;
   transform: translateY(-1px);
 }
-.ol-control-time-container button.active {
+.ol-control-time-container button:not(.ol-control-time-date-btn):not(.ol-control-time-text-btn).active {
   background-color: #2563eb;
+}
+
+.ol-control-time-speed {
+  min-width: 3.4ch;
+  text-align: right;
+  font-family: monospace;
+  font-weight: 700;
+  font-size: 13px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ol-control-time-divider {
+  width: 1px;
+  height: 16px;
+  background: rgba(15, 23, 42, 0.12);
+  flex-shrink: 0;
+}
+
+.ol-control-time-clock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ol-control-time-date-btn,
+.ol-control-time-text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #0f172a;
+  font-family: monospace;
+  font-size: 15px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.ol-control-time-date-btn:hover:not(:disabled),
+.ol-control-time-date-btn:focus-visible:not(:disabled),
+.ol-control-time-date-btn.is-open,
+.ol-control-time-text-btn:hover:not(:disabled),
+.ol-control-time-text-btn:focus-visible:not(:disabled),
+.ol-control-time-text-btn.is-open {
+  background: #eff6ff;
+  color: #2563eb;
+  outline: none;
+}
+.ol-control-time-date-btn:disabled,
+.ol-control-time-text-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.ol-control-time-date-swap {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  line-height: 1.2;
+}
+
+.ol-control-time-date-primary,
+.ol-control-time-date-weekday {
+  grid-area: 1 / 1;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+.ol-control-time-date-primary {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ol-control-time-date-weekday {
+  opacity: 0;
+  transform: translateY(55%);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ol-control-time-date-btn.has-weekday:hover:not(:disabled) .ol-control-time-date-primary {
+    opacity: 0;
+    transform: translateY(-55%);
+  }
+
+  .ol-control-time-date-btn.has-weekday:hover:not(:disabled) .ol-control-time-date-weekday {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ol-control-time-date-btn.has-weekday:focus-visible:not(:disabled) .ol-control-time-date-primary {
+  opacity: 0;
+  transform: translateY(-55%);
+}
+
+.ol-control-time-date-btn.has-weekday:focus-visible:not(:disabled) .ol-control-time-date-weekday {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ol-control-time-date-primary,
+  .ol-control-time-date-weekday {
+    transition: opacity 0.15s ease;
+  }
+
+  .ol-control-time-date-weekday,
+  .ol-control-time-date-btn.has-weekday:hover:not(:disabled) .ol-control-time-date-primary,
+  .ol-control-time-date-btn.has-weekday:focus-visible:not(:disabled) .ol-control-time-date-primary {
+    transform: none;
+  }
 }
 
 /* 调整滑块样式 */
@@ -246,21 +377,83 @@ body {
 
 /* 时间文字样式 */
 .ol-control-time-text {
-  font-family: monospace; /* 等宽字体，防止时间跳动时宽度变化 */
-  font-weight: bold;
-  font-size: 15px;
-  color: #0f172a;
+  font-family: inherit;
+  font-weight: inherit;
+  font-size: inherit;
+  color: inherit;
   white-space: pre;
 }
 
-.ol-scale-line-inner { /* 比例尺 */
-  border: 1px solid #333 !important; /* 线条颜色：深灰/黑 */
-  border-top: none !important;       /* 去掉上边框，形成 U 型或者线型 */
-  color: #333 !important;            /* 文字颜色：黑 */
-  font-size: 12px !important;
-  font-weight: bold;
+/* 左下角极简地图比例尺 */
+.map-scale-slot {
+  position: absolute;
+  left: calc(20px + var(--safe-area-left));
+  bottom: calc(14px + var(--safe-area-bottom));
+  z-index: 750;
+  pointer-events: none;
+  transition: left 0.22s ease, bottom 0.18s ease;
+}
+
+@media (min-width: 768px) {
+  #map-container.has-info-panel .map-scale-slot {
+    left: calc(376px + var(--safe-area-left));
+  }
+}
+
+@media (max-width: 767px) {
+  .map-scale-slot {
+    left: calc(14px + var(--safe-area-left));
+    bottom: calc(14px + var(--safe-area-bottom));
+  }
+
+  #map-container:has(.ol-control-time-subcontainer:not([style*="display: none"])) .map-scale-slot {
+    bottom: calc(64px + var(--safe-area-bottom));
+  }
+
+  #map-container.has-info-panel .map-scale-slot {
+    visibility: hidden;
+  }
+}
+
+#map-container .ol-scale-line {
+  position: static;
+  left: auto;
+  bottom: auto;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+#map-container .ol-scale-line-inner {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 4px 3px;
+  border: none;
+  color: #334155;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
   text-align: center;
-  margin: 0 !important;
+  white-space: nowrap;
+  text-shadow:
+    0 0 3px rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(255, 255, 255, 0.92);
+  background:
+    linear-gradient(#334155, #334155) left bottom / 1.5px 5px no-repeat,
+    linear-gradient(#334155, #334155) right bottom / 1.5px 5px no-repeat,
+    linear-gradient(#334155, #334155) left bottom / 100% 1.5px no-repeat;
+  filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.95));
+  transition: width 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-scale-slot,
+  #map-container .ol-scale-line-inner {
+    transition: none;
+  }
 }
 
 /* 地图数据署名：与浮动面板统一为紧凑的玻璃质感胶囊。 */

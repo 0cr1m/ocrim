@@ -11,7 +11,7 @@ import { expose, owned, trainsView } from './internal/runtime.ts';
 import { freezeData, readonlyMap } from './internal/ownedData.ts';
 import { cloneDataSteps, freezeDataSteps } from './internal/ownedDataSteps.ts';
 import { finishSteps, finishStepsAsync, type CooperativeOptions } from './internal/cooperative.ts';
-import { normalizeTrainScheduleSteps } from './normalize/trains.ts';
+import { materializeMultiDateSchedule, normalizeTrainScheduleSteps } from './normalize/trains.ts';
 import { classifyTrainService } from './rules/trainClassifier.ts';
 import { CURRENT_RAIL_SYSTEM_PROFILE } from './rules/railSystemProfile.ts';
 import type { CoreRuntime, TrainsCore, TrainScheduleInput, TrainRecord, TrainPosition,
@@ -45,15 +45,17 @@ export type ReplaceTrainsAsyncOptions = Partial<CooperativeOptions> & {
 };
 
 /**
- * 协作式原子替换或清空；输入须在 Promise 完成前保持稳定。
+ * 协作式原子替换、清空或按内存多日模板瞬切日期；输入须在 Promise 完成前保持稳定。
+ * 传入 `undefined` 且指定 `options.date` 时，直接从已加载的多日模板仓库在内存中切换激活日期，无需重新解析。
  * 未传调度回调时使用微任务让出控制权；浏览器可注入按帧调度和取消检查。
  * 不修改输入；异常、取消或期间已有另一轮替换时，保留当前公开时刻表。
  */
-/* eslint-disable no-redeclare -- TypeScript overloads distinguish clearing from replacement. */
+/* eslint-disable no-redeclare -- TypeScript overloads distinguish clearing, full replacement, and in-memory date switch. */
 export function replaceTrainsAsync(runtime: CoreRuntime, data: TrainScheduleInput, options?: ReplaceTrainsAsyncOptions): Promise<TrainsCore>;
 export function replaceTrainsAsync(runtime: CoreRuntime, data: null, options?: ReplaceTrainsAsyncOptions): Promise<null>;
-export function replaceTrainsAsync(runtime: CoreRuntime, data: TrainScheduleInput | null, options?: ReplaceTrainsAsyncOptions): Promise<TrainsCore | null>;
-export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainScheduleInput | null,
+export function replaceTrainsAsync(runtime: CoreRuntime, data: undefined, options: ReplaceTrainsAsyncOptions & { date: string }): Promise<TrainsCore>;
+export function replaceTrainsAsync(runtime: CoreRuntime, data: TrainScheduleInput | null | undefined, options?: ReplaceTrainsAsyncOptions): Promise<TrainsCore | null>;
+export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainScheduleInput | null | undefined,
   options: ReplaceTrainsAsyncOptions = {}): Promise<TrainsCore | null> {
   const state = owned(runtime);
   const revision = ++state.trainRevision;
@@ -61,7 +63,32 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
   if (data === null) {
     state.core.trains = null;
     state.trains = null;
+    state.multiDateStore = null;
     return null;
+  }
+  if (data === undefined) {
+    if (!options.date) {
+      throw new TypeError('内存中切换时刻表日期时必须提供 options.date。');
+    }
+    if (!state.multiDateStore) {
+      if (state.trains && state.core.trains?.activeDate === options.date) {
+        return state.trains;
+      }
+      throw new RangeError(`当前时刻表不支持切换到日期 ${options.date}`);
+    }
+    const materialized = materializeMultiDateSchedule(state.multiDateStore, options.date, {
+      freezeMaterialized: true,
+    });
+    options.checkCancelled?.();
+    if (state.trainRevision !== revision) throw new Error('Train replacement was superseded.');
+    const { multiDateStore: _store, ...trainsPayload } = materialized;
+    const candidate = { ...state.core, trains: trainsPayload };
+    const view = trainsView(candidate)!;
+    options.checkCancelled?.();
+    if (state.trainRevision !== revision) throw new Error('Train replacement was superseded.');
+    state.core.trains = candidate.trains;
+    state.trains = view;
+    return view;
   }
   const cooperativeOptions: CooperativeOptions = {
     ...options, yieldControl: options.yieldControl ?? (async () => undefined),
@@ -71,6 +98,14 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
   const normalized = await finishStepsAsync(normalizeTrainScheduleSteps(copy.data as Parameters<typeof normalizeTrainScheduleSteps>[0], state.core.rail.stationsById,
     (name, train) => classifyTrainService(name, train, CURRENT_RAIL_SYSTEM_PROFILE), options, !copy.rootReferenced), cooperativeOptions);
   function* freezeIndexes(): Generator<void> {
+    if (normalized.multiDateStore) {
+      for (const template of normalized.multiDateStore.templates) {
+        if (!Object.isFrozen(template.baseRecord)) {
+          yield* freezeDataSteps(template.baseRecord);
+          yield;
+        }
+      }
+    }
     for (const index of [normalized.trainsMap, normalized.trainIdsByName, normalized.stationPinyinByName]) {
       for (const value of index.values()) { yield* freezeDataSteps(value); yield; }
     }
@@ -97,12 +132,14 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
   await finishStepsAsync(freezeIndexes(), cooperativeOptions);
   options.checkCancelled?.();
   if (state.trainRevision !== revision) throw new Error('Train replacement was superseded.');
-  const candidate = { ...state.core, trains: normalized };
+  const { multiDateStore, ...trainsPayload } = normalized;
+  const candidate = { ...state.core, trains: trainsPayload };
   const view = trainsView(candidate)!;
   options.checkCancelled?.();
   if (state.trainRevision !== revision) throw new Error('Train replacement was superseded.');
   state.core.trains = candidate.trains;
   state.trains = view;
+  state.multiDateStore = multiDateStore ?? null;
   return view;
 }
 /* eslint-enable no-redeclare */

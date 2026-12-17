@@ -765,30 +765,43 @@ test('runtime shell keeps layer picker and date picker mutually exclusive and gu
     shell.closeLayerPicker();
     assert.equal(shell.showLayerPicker.value, false);
 
-    // 模拟车次就绪与可选日期后，图层面板与日期面板互斥
+    // 模拟车次就绪与可选日期后，图层面板与日期面板互斥，且支持按入口锚点切换与单步增减
+    shell.initializationError.value = null;
     shell.trainLoadingState.value = { status: 'ready', message: '' };
-    shell.availableTrainDates.value = ['2026-10-01', '2026-10-02'];
+    shell.availableTrainDates.value = ['2026-10-01', '2026-10-02', '2026-10-03'];
     shell.activeTrainDate.value = '2026-10-01';
     shell.defaultTrainDate.value = '2026-10-01';
+    assert.equal(shell.canStepTrainDatePrev.value, false);
+    assert.equal(shell.canStepTrainDateNext.value, true);
 
     shell.toggleLayerPicker();
     assert.equal(shell.showLayerPicker.value, true);
     assert.equal(shell.showDatePicker.value, false);
 
-    shell.toggleDatePicker();
+    shell.toggleDatePicker('layer');
     assert.equal(shell.showDatePicker.value, true);
+    assert.equal(shell.datePickerAnchor.value, 'layer');
     assert.equal(shell.showLayerPicker.value, false);
 
+    // 换一个入口锚点再次调用应保持展开并迁移锚点，同锚点再点一次关闭
+    shell.toggleDatePicker('search');
+    assert.equal(shell.showDatePicker.value, true);
+    assert.equal(shell.datePickerAnchor.value, 'search');
+    shell.toggleDatePicker('search');
+    assert.equal(shell.showDatePicker.value, false);
+
     shell.toggleLayerPicker();
     assert.equal(shell.showLayerPicker.value, true);
     assert.equal(shell.showDatePicker.value, false);
 
-    // 选择当前已激活日期只关闭日期面板而不进入加载态
-    shell.toggleDatePicker();
+    // 选择当前已激活日期只关闭日期面板而不进入加载态，且切日永不弹出全局加载遮罩
+    shell.toggleDatePicker('train');
     assert.equal(shell.showDatePicker.value, true);
+    assert.equal(shell.datePickerAnchor.value, 'train');
     await shell.selectTrainDate('2026-10-01');
     assert.equal(shell.showDatePicker.value, false);
     assert.equal(shell.isSwitchingTrainDate.value, false);
+    assert.equal(shell.showGlobalLoadingOverlay.value, false);
   } finally {
     harness.app.unmount();
     await flushMicrotasks();

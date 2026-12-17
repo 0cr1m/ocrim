@@ -60,7 +60,7 @@ defineExpose({
   padding: 12px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
   pointer-events: none;

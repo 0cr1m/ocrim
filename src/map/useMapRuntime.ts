@@ -2,7 +2,7 @@ import { createBrowserPlaybackEnvironment, type PlaybackEnvironment } from '../p
 import { throwIfCancelled } from '../platform/cancellation.ts';
 import type { DataSource, DataSourceFactory } from '../data/contracts.ts';
 import { debugLog } from '../shared/logger.ts';
-import { shallowRef, type Ref } from 'vue';
+import { ref, shallowRef, type Ref } from 'vue';
 import { createMapEventLifecycle } from './runtime/eventLifecycle.ts';
 import { createColorSchemeRuntime } from './runtime/colorSchemeRuntime.ts';
 import { createDataPipelineRuntime } from './runtime/dataPipelineRuntime.ts';
@@ -48,6 +48,7 @@ interface UseMapRuntimeParams {
   setLoadingStatusText?: (text: string) => void;
   setLoadingDataDate?: (key: string, date: string | null | undefined) => void;
   onDataManifestLoaded?: (manifestAssets: DataManifest | null) => void;
+  onBackgroundColorSchemeError?: (error: unknown) => void;
 }
 
 interface RetryBootstrapParams {
@@ -168,6 +169,7 @@ export async function retryBootstrapAfterCleanup(params: RetryBootstrapParams): 
  */
 export function useMapRuntime(params: UseMapRuntimeParams) {
   const colorLegendEntries = shallowRef<ColorLegendEntry[]>([]);
+  const isRefreshingTrainColorScheme = ref(false);
   let runtimeCancellation: AbortController | undefined;
   /** 取消本次运行时所有异步等待和分帧队列；重复调用无副作用。 */
   const cancelRuntimeWork = (): void => { runtimeCancellation?.abort(); };
@@ -241,6 +243,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     prepareInitialColorScheme,
     switchColorScheme,
     refreshTrainDependentColorSchemes,
+    scheduleTrainDependentColorSchemeRefresh,
     disposeColorSchemeRuntime,
   } = createColorSchemeRuntime({
     getSignal,
@@ -256,6 +259,8 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     resumeTrainLayerTicker,
     isTrainLayerTickerRunning,
     publishLegend: (entries) => { colorLegendEntries.value = entries; },
+    onTrainColorSchemeRefreshing: (refreshing) => { isRefreshingTrainColorScheme.value = refreshing; },
+    ...(params.onBackgroundColorSchemeError ? { onBackgroundRefreshError: params.onBackgroundColorSchemeError } : {}),
   });
   const { initializeMapCore } = createMapCoreRuntime({
     playbackEnvironment,
@@ -288,6 +293,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
     mountStyleLayers,
     prepareInitialColorScheme,
     refreshTrainDependentColorSchemes,
+    scheduleTrainDependentColorSchemeRefresh,
     startTrainLayerTicker,
   });
 
@@ -383,6 +389,7 @@ export function useMapRuntime(params: UseMapRuntimeParams) {
 
   return {
     colorLegendEntries,
+    isRefreshingTrainColorScheme,
     cancelRuntimeWork,
     bootstrapRuntime,
     retryTrainsRuntime,

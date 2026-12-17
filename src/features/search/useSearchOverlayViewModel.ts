@@ -19,9 +19,22 @@ export function isSearchCompositionEvent(event: Pick<KeyboardEvent, 'isComposing
   return event.isComposing || event.keyCode === 229;
 }
 
+interface SearchOverlayDateState {
+  activeTrainDate?: RefLike<string | null>;
+  defaultTrainDate?: RefLike<string | null>;
+  availableTrainDates?: RefLike<readonly string[]>;
+  showDatePicker?: RefLike<boolean>;
+  datePickerAnchor?: RefLike<'search' | 'layer' | 'train'>;
+  canStepTrainDatePrev?: RefLike<boolean>;
+  canStepTrainDateNext?: RefLike<boolean>;
+  toggleDatePicker?: (anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (deltaDays: number) => void | Promise<void>;
+}
+
 interface SearchOverlayViewModelParams {
   trainsReady?: RefLike<boolean>;
   trainServiceFilterGroups?: RefLike<readonly TrainServiceFilterGroup[]>;
+  dateState?: SearchOverlayDateState;
   searchSession: {
     showSearchModal: RefLike<boolean>;
     searchTab: RefLike<string>;
@@ -62,6 +75,15 @@ export function useSearchOverlayViewModel(params: SearchOverlayViewModelParams) 
   return computed(() => ({
     trainsReady: params.trainsReady?.value ?? true,
     trainServiceFilterGroups: params.trainServiceFilterGroups?.value ?? TRAIN_SERVICE_FILTER_GROUPS,
+    activeTrainDate: params.dateState?.activeTrainDate?.value ?? null,
+    defaultTrainDate: params.dateState?.defaultTrainDate?.value ?? null,
+    availableTrainDates: params.dateState?.availableTrainDates?.value ?? [],
+    showDatePicker: params.dateState?.showDatePicker?.value ?? false,
+    datePickerAnchor: params.dateState?.datePickerAnchor?.value ?? 'search',
+    canStepTrainDatePrev: params.dateState?.canStepTrainDatePrev?.value ?? false,
+    canStepTrainDateNext: params.dateState?.canStepTrainDateNext?.value ?? false,
+    toggleDatePicker: params.dateState?.toggleDatePicker ?? (() => undefined),
+    stepTrainDate: params.dateState?.stepTrainDate ?? (() => undefined),
     arrivalTimeBusy: params.arrivalTimeState?.value.busy ?? false,
     arrivalTimeProgress: params.arrivalTimeState?.value.progress ?? 0,
     arrivalTimeError: params.arrivalTimeState?.value.error ?? '',

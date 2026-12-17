@@ -3,6 +3,8 @@ import type {
   Coord2D,
   NodeId,
   RoutePathItem,
+  TrainFilterMap,
+  TransferRouteIdMode,
   WayId,
   WayTagMap,
 } from '../../core/index.ts';
@@ -113,6 +115,7 @@ export interface TrainAlternateScheduleItem {
 export interface InfoTrainPayload {
   mode: 'train';
   trainId: string;
+  canonicalId?: string;
   trainName: string;
   trainTypeLabel: string;
   trainModelType?: string;
@@ -165,6 +168,7 @@ export interface InfoTablePayload {
   name: string;
   tableMode: 'station' | 'multistation';
   trainTable: Record<string, StationTableRow>;
+  queryStations?: string[][];
   stationInfoById?: Record<string, StationQueryStationInfo>;
   stationQueryGroups?: StationQueryGroupInfo[];
   stationFilterGroups?: StationFilterGroup[];
@@ -176,6 +180,17 @@ export interface InfoTablePayload {
   sortDir: 'asc' | 'desc';
 }
 
+/** 换乘查询参数快照，供切换日期时就地重算同一组换乘条件。 */
+export interface TransferQueryParamsSnapshot {
+  startTimeMinutes: number;
+  minimumTransferMinutes: number;
+  searchWidth: number;
+  crossStationSpeedKmh: number;
+  allowCrossStationTransfers: boolean;
+  routeIdMode: TransferRouteIdMode;
+  trainFilter: TrainFilterMap;
+}
+
 /** 详情面板换乘模式。 */
 export interface InfoTransferPayload {
   mode: 'transfer';
@@ -183,6 +198,7 @@ export interface InfoTransferPayload {
   toStation: string;
   fromStationIds: string[];
   toStationIds: string[];
+  transferQueryParams?: TransferQueryParamsSnapshot;
   result: PresentedTransferResult[];
 }
 

@@ -1,6 +1,7 @@
 <template>
   <div class="info-card">
     <InfoCardHeader
+      row-class="way-card-header"
       :can-go-back="canGoInfoBack"
       :can-go-forward="canGoInfoForward"
       @go-back="goInfoBack"
@@ -12,6 +13,19 @@
           {{ wayDisplayName }}<span v-if="wayServiceLabel" class="way-service-label">（{{ wayServiceLabel }}）</span>
         </span>
       </div>
+      <template #actions>
+        <QueryDatePill
+          v-if="activeTrainDate"
+          :active-date="activeTrainDate"
+          :default-date="defaultTrainDate"
+          anchor="search"
+          variant="header-control"
+          compact
+          :show-steppers="false"
+          :is-open="isDatePickerOpen"
+          @open="toggleDatePicker('search')"
+        />
+      </template>
     </InfoCardHeader>
     <div class="way-properties">
       <div class="way-properties-row">
@@ -135,6 +149,7 @@ import { getRailwayBaseDisplayName, getRailwayServiceDisplayLabel } from '../../
 import { normalizeDisplayName } from './infoCardViewHelpers.ts';
 
 import InfoCardHeader from './InfoCardHeader.vue';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import TrainNameText from './TrainNameText.vue';
 import type { InfoWayPayload } from '../../../presentation/infoTypes.ts';
 
@@ -152,10 +167,18 @@ interface InfoWayCardProps {
   trainTableMouseEnterHandler: (_trainId: string) => void;
   trainTableMouseLeaveHandler: () => void;
   showTrain: (_trainReference: string, _zoom: boolean) => void | Promise<void>;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
 }
 
 const props = withDefaults(defineProps<InfoWayCardProps>(), {
   mouseAt: null,
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  toggleDatePicker: () => undefined,
 });
 
 const wayName = computed(() => String(props.wayInfo.tags.name || ''));

@@ -295,6 +295,10 @@ export function buildTransferCalculationResult(params: TransferCalculationParams
     }),
   );
 
+  const clonedFilter: TrainFilterMap = Object.fromEntries(
+    Object.entries(trainFilter).map(([key, value]) => [key, { ...value }]),
+  );
+
   return {
     resultWithTimeline,
     infoPayload: buildTransferInfoPayload(
@@ -303,6 +307,65 @@ export function buildTransferCalculationResult(params: TransferCalculationParams
       request.fromStationIds,
       request.toStationIds,
       resultWithTimeline,
+      {
+        startTimeMinutes: options.options.startTime,
+        minimumTransferMinutes: options.options.transferTime,
+        searchWidth: options.options.calcWidth,
+        crossStationSpeedKmh: options.options.crossStationSpeedKmh,
+        allowCrossStationTransfers,
+        routeIdMode: options.options.routeIdMode,
+        trainFilter: clonedFilter,
+      },
     ),
   };
+}
+
+/**
+ * 功能：在切换日期后，使用已有换乘详情保存的站点 ID 与查询参数就地重算换乘方案。
+ * 副作用：无。
+ */
+export function rebuildTransferInfoPayloadForCore(params: {
+  core: CoreRuntime;
+  previous: import('../../presentation/infoTypes.ts').InfoTransferPayload;
+  fallbackParams: {
+    startTimeMinutes: number;
+    minimumTransferMinutes: number;
+    searchWidth: number;
+    crossStationSpeedKmh: number;
+    allowCrossStationTransfers: boolean;
+    routeIdMode: TransferRouteIdMode;
+    trainFilter: TrainFilterMap;
+  };
+  formatDurationCompact: (minutes: number) => string;
+}) {
+  const { core, previous, fallbackParams, formatDurationCompact } = params;
+  const queryParams = previous.transferQueryParams ?? fallbackParams;
+  const result = transferCalculate(core, {
+    filter: queryParams.trainFilter,
+    fromStationIds: previous.fromStationIds,
+    toStationIds: previous.toStationIds,
+    startTimeMinutes: queryParams.startTimeMinutes,
+    minimumTransferMinutes: queryParams.minimumTransferMinutes,
+    searchWidth: queryParams.searchWidth,
+    routeIdMode: queryParams.routeIdMode,
+    crossStationSpeedKmh: queryParams.crossStationSpeedKmh,
+    allowCrossStationTransfers: queryParams.allowCrossStationTransfers,
+    debugLog,
+  });
+  const resultWithTimeline = attachTransferTimelines(
+    result,
+    (transferItem: TransferResultItem) => buildTransferTimelineItems({
+      core,
+      transferItem,
+      formatDurationCompact,
+    }),
+  );
+  return buildTransferInfoPayload(
+    previous.fromStation,
+    previous.toStation,
+    previous.fromStationIds,
+    previous.toStationIds,
+    resultWithTimeline,
+    queryParams,
+  );
 }

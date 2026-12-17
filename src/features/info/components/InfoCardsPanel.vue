@@ -48,6 +48,10 @@
         :train-table-mouse-enter-handler="model.trainTableMouseEnterHandler"
         :train-table-mouse-leave-handler="model.trainTableMouseLeaveHandler"
         :show-train="model.showTrain"
+        :active-train-date="model.activeTrainDate"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="model.isDatePickerOpen"
+        :toggle-date-picker="model.toggleDatePicker"
       />
       <InfoRouteCard
         v-else-if="model.info.mode === 'route'"
@@ -94,6 +98,10 @@
         :get-merged-timeline="model.getMergedTimeline"
         :show-ways="model.showWays"
         :show-station="model.showStation"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="model.isDatePickerOpen"
+        :toggle-date-picker="model.toggleDatePicker"
+        :select-train-date="model.selectTrainDate"
       />
       <InfoTrainChoicesCard
         v-else-if="model.info.mode === 'train-choices'"
@@ -107,6 +115,13 @@
         :train-table-mouse-enter-handler="model.trainTableMouseEnterHandler"
         :train-table-mouse-leave-handler="model.trainTableMouseLeaveHandler"
         :show-train="model.showTrain"
+        :active-train-date="model.activeTrainDate"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="model.isDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
       />
       <InfoTableCard
         v-else-if="model.info.mode === 'table'"
@@ -128,6 +143,13 @@
         :show-train="model.showTrain"
         :train-arrival-range-count="model.trainArrivalRangeStationIds.length"
         :show-train-arrival-range="model.showTrainArrivalRange"
+        :active-train-date="model.activeTrainDate"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="model.isDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
       />
       <InfoTransferCard
         v-else-if="model.info.mode === 'transfer'"
@@ -145,6 +167,13 @@
         :show-station="model.showStation"
         :transfer-train-mouse-enter-handler="model.transferTrainMouseEnterHandler"
         :transfer-train-mouse-leave-handler="model.transferTrainMouseLeaveHandler"
+        :active-train-date="model.activeTrainDate"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="model.isDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
       />
     </div>
     <Transition name="info-scroll-top">

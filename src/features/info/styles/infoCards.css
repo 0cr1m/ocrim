@@ -108,13 +108,13 @@
   gap: 6px;
   margin-left: auto;
   flex-shrink: 0;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .info-cards-root .info-nav-btn,
 .info-cards-root .info-card-close {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: #f5f7fb;
   border: 1px solid #e2e8f0;
@@ -150,8 +150,8 @@
 
 .info-cards-root .close-icon,
 .info-cards-root .nav-icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   fill: currentColor;
 }
 
@@ -201,42 +201,37 @@
 }
 
 .info-cards-root .train-card-header {
+  gap: 6px;
   align-items: flex-start;
+  margin-bottom: 4px;
 }
 
 .info-cards-root .train-card-header .info-card-controls {
-  margin-top: 2px;
-  gap: 4px;
+  margin-top: 0;
+  gap: 5px;
   padding-top: 0;
-}
-
-.info-cards-root .train-heading {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-  color: #1f3b64;
-  font-size: 1em;
 }
 
 .info-cards-root .train-heading-top {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   flex-wrap: wrap;
 }
 
 .info-cards-root .train-heading-bottom {
   display: flex;
+  align-self: flex-start;
   max-width: 100%;
   min-width: 0;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  margin-bottom: 6px;
+  color: #1f3b64;
   font-weight: 700;
-  font-size: 1em;
+  font-size: 1.08em;
   line-height: 1.25;
   overflow-wrap: break-word;
 }
@@ -876,11 +871,23 @@
   gap: 6px;
 }
 
+.info-cards-root .station-card-header,
+.info-cards-root .way-card-header {
+  gap: 4px;
+  align-items: flex-start;
+}
+
+.info-cards-root .station-card-header .info-card-controls,
+.info-cards-root .way-card-header .info-card-controls {
+  gap: 5px;
+}
+
 .info-cards-root .station-query-heading {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 2px 4px;
+  line-height: 1.35;
 }
 
 .info-cards-root .station-query-city {
@@ -1415,6 +1422,31 @@
   .info-cards-root .drag-handle-wrapper {
     transition: none;
   }
+}
+
+.info-cards-root .info-card-date-strip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.info-cards-root .station-empty-for-date {
+  padding: 16px 12px;
+  border-radius: 12px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.info-cards-root .transfer-result-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 @media (prefers-reduced-motion: reduce) {

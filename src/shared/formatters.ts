@@ -86,3 +86,19 @@ export const formatTimeInHTML = (minutes: number): string => {
   return `<span>${String(hours).padStart(2, '0')}</span>:<span>${String(remainingMinutes).padStart(2, '0')}</span>` +
     ((days > 0) ? `<span><sup>+${days}</sup></span>` : '');
 };
+
+const CHINESE_WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+export const formatIsoDateShort = (isoDate: string | null | undefined): string => {
+  const value = isoDate?.trim() || '';
+  const match = /^\d{4}-(\d{2}-\d{2})$/.exec(value);
+  return match ? match[1]! : value;
+};
+
+export const formatChineseWeekday = (isoDate: string | null | undefined): string => {
+  const value = isoDate?.trim() || '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return '';
+  const probe = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return CHINESE_WEEKDAYS[probe.getUTCDay()] ?? '';
+};

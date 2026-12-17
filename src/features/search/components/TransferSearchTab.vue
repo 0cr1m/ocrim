@@ -2,13 +2,26 @@
   <div>
     <div class="search-modal-header">
       <h2 class="panel-title">中转计算</h2>
-      <button
-        class="close-modal-btn"
-        @click="closeSearchModal"
-        aria-label="关闭搜索面板"
-      >
-        <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-      </button>
+      <div class="search-modal-header-actions">
+        <QueryDatePill
+          v-if="activeTrainDate"
+          :active-date="activeTrainDate"
+          :default-date="defaultTrainDate"
+          anchor="search"
+          :is-open="isDatePickerOpen"
+          :can-step-prev="canStepTrainDatePrev"
+          :can-step-next="canStepTrainDateNext"
+          @open="toggleDatePicker('search')"
+          @step="stepTrainDate"
+        />
+        <button
+          class="close-modal-btn"
+          @click="closeSearchModal"
+          aria-label="关闭搜索面板"
+        >
+          <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="transfer-form">
@@ -167,6 +180,7 @@
 
 <script setup lang="ts">
 import { formatTime } from '../../../shared/formatters.ts';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import SearchInput from './SearchInput.vue';
 import type { UnifiedSearchSuggestion } from '../searchSuggestions.ts';
 
@@ -206,9 +220,25 @@ interface TransferSearchTabProps {
   arrivalTimeBusy: boolean;
   arrivalTimeProgress: number;
   arrivalTimeError: string;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  canStepTrainDatePrev?: boolean;
+  canStepTrainDateNext?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (_deltaDays: number) => void | Promise<void>;
 }
 
-const props = withDefaults(defineProps<TransferSearchTabProps>(), { trainsReady: true });
+const props = withDefaults(defineProps<TransferSearchTabProps>(), {
+  trainsReady: true,
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  canStepTrainDatePrev: false,
+  canStepTrainDateNext: false,
+  toggleDatePicker: () => undefined,
+  stepTrainDate: () => undefined,
+});
 const routeIdModeOptions: Array<{ value: TransferRouteIdMode, label: string }> = [
   { value: 'none', label: '不去重' },
   { value: 'station', label: '按车站' },

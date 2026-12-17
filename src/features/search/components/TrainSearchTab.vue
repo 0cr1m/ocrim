@@ -2,13 +2,26 @@
   <div>
     <div class="search-modal-header">
       <h2 class="panel-title">随机车次</h2>
-      <button
-        class="close-modal-btn"
-        @click="closeSearchModal"
-        aria-label="关闭搜索面板"
-      >
-        <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
-      </button>
+      <div class="search-modal-header-actions">
+        <QueryDatePill
+          v-if="activeTrainDate"
+          :active-date="activeTrainDate"
+          :default-date="defaultTrainDate"
+          anchor="search"
+          :is-open="isDatePickerOpen"
+          :can-step-prev="canStepTrainDatePrev"
+          :can-step-next="canStepTrainDateNext"
+          @open="toggleDatePicker('search')"
+          @step="stepTrainDate"
+        />
+        <button
+          class="close-modal-btn"
+          @click="closeSearchModal"
+          aria-label="关闭搜索面板"
+        >
+          <svg viewBox="0 0 24 24" class="sidebar-icon"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="search-modal-filters">
@@ -49,6 +62,7 @@
 </template>
 
 <script setup lang="ts">
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import { getTrainFilterLabel, isTrainFilterActive } from './trainFilterViewHelpers.ts';
 
 import type { TrainServiceFilterGroup } from '../../../presentation/trainService.ts';
@@ -62,7 +76,23 @@ interface TrainSearchTabProps {
   showRandomTrain: () => void;
   randomTrainFliter: TrainFilterMap;
   toggleRandomTrainFilterKey: (_key: string) => void;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  canStepTrainDatePrev?: boolean;
+  canStepTrainDateNext?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (_deltaDays: number) => void | Promise<void>;
 }
 
-withDefaults(defineProps<TrainSearchTabProps>(), { trainsReady: true });
+withDefaults(defineProps<TrainSearchTabProps>(), {
+  trainsReady: true,
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  canStepTrainDatePrev: false,
+  canStepTrainDateNext: false,
+  toggleDatePicker: () => undefined,
+  stepTrainDate: () => undefined,
+});
 </script>

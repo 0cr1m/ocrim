@@ -1,6 +1,7 @@
 <template>
   <div class="info-card">
     <InfoCardHeader
+      row-class="station-card-header"
       :can-go-back="canGoInfoBack"
       :can-go-forward="canGoInfoForward"
       @go-back="goInfoBack"
@@ -14,6 +15,19 @@
           class="station-query-city"
         >{{ stationQueryCityLines.map((item) => normalizeDisplayName(item.cityText)).join(' / ') }}</span>
       </div>
+      <template #actions>
+        <QueryDatePill
+          v-if="activeTrainDate"
+          :active-date="activeTrainDate"
+          :default-date="defaultTrainDate"
+          anchor="search"
+          variant="header-control"
+          compact
+          :show-steppers="false"
+          :is-open="isDatePickerOpen"
+          @open="toggleDatePicker('search')"
+        />
+      </template>
     </InfoCardHeader>
     <div
       v-if="visibleStationFilterGroups.length"
@@ -139,6 +153,12 @@
       </div>
     </div>
     <div class="card-list" style="margin-top: 10px;">
+      <div
+        v-if="sortedTrainRows.length === 0 && Object.keys(tableInfo.trainTable || {}).length === 0"
+        class="station-empty-for-date"
+      >
+        {{ activeTrainDate ? `当日（${activeTrainDate}）暂无符合条件的经停列车` : '当前暂无经停列车' }}
+      </div>
       <div v-for="train in visibleTrainRows" :key="train.rowKey || train.trainId" class="train-card"
         :class="{ highlight: mouseAt === train.trainId }"
         :data-train-id="train.trainId"
@@ -300,6 +320,7 @@ import {
   shouldShowStationMeta,
 } from './infoCardViewHelpers.ts';
 import InfoCardHeader from './InfoCardHeader.vue';
+import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import TrainNameText from './TrainNameText.vue';
 import {
   getNextVisibleRowCount,
@@ -330,10 +351,24 @@ interface InfoTableCardProps {
   showTrain: (_trainReference: string, _zoom: boolean) => void | Promise<void>;
   trainArrivalRangeCount: number;
   showTrainArrivalRange: () => void;
+  activeTrainDate?: string | null;
+  defaultTrainDate?: string | null;
+  isDatePickerOpen?: boolean;
+  canStepTrainDatePrev?: boolean;
+  canStepTrainDateNext?: boolean;
+  toggleDatePicker?: (_anchor?: 'search' | 'layer' | 'train') => void;
+  stepTrainDate?: (_deltaDays: number) => void | Promise<void>;
 }
 
 const props = withDefaults(defineProps<InfoTableCardProps>(), {
   mouseAt: null,
+  activeTrainDate: null,
+  defaultTrainDate: null,
+  isDatePickerOpen: false,
+  canStepTrainDatePrev: false,
+  canStepTrainDateNext: false,
+  toggleDatePicker: () => undefined,
+  stepTrainDate: () => undefined,
 });
 const emit = defineEmits<{
   (_event: 'toggle-station-direction-filter', _directionKey: StationDirectionFilterKey, _group: StationDirectionFilterGroup): void;

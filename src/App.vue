@@ -34,8 +34,22 @@
 
       <LayerControlsPanel ref="layerControlsPanelRef" :model="layerControlsViewModel" />
 
+      <DatePickerDialog
+        :visible="showDatePicker"
+        :anchor="datePickerAnchor"
+        :active-train-date="activeTrainDate"
+        :default-train-date="defaultTrainDate"
+        :data-fetch-date="trainDataFetchDate"
+        :available-train-dates="availableTrainDates"
+        :is-switching-color-scheme="isSwitchingColorScheme"
+        :close-date-picker="closeDatePicker"
+        :select-train-date="selectTrainDate"
+      />
+
       <DataSourcesPanel ref="dataSourcesPanelRef" v-model:statistics-visible="showStatistics" :trains="statisticsTrains" :synthetic-data="syntheticData"
         @select-train="showStatisticsTrain" @select-station="showStatisticsStation" />
+
+      <div class="map-scale-slot" data-map-scale-slot></div>
 
       <div class="map-bottom-controls-container">
         <MapLegendPanel
@@ -84,6 +98,7 @@ import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue';
 import GlobalLoadingOverlay from './app/components/GlobalLoadingOverlay.vue';
 import TrainLoadingNotice from './app/components/TrainLoadingNotice.vue';
 import DataSourcesPanel from './app/components/DataSourcesPanel.vue';
+import DatePickerDialog from './features/layer-controls/components/DatePickerDialog.vue';
 import LayerControlsPanel from './features/layer-controls/components/LayerControlsPanel.vue';
 import MapLegendPanel from './features/layer-controls/components/MapLegendPanel.vue';
 import SearchOverlayPanel from './features/search/components/SearchOverlayPanel.vue';
@@ -99,6 +114,7 @@ import { useAppUiState } from './app/composables/useAppUiState.ts';
 import { useAppHistory } from './app/composables/useAppHistory.ts';
 import { createSelectionPresentation } from './app/services/selectionPresentation.ts';
 import { createInfoPresentation } from './app/services/infoPresentation.ts';
+import { refreshInfoPayloadForDate } from './features/info/refreshInfoForDate.ts';
 import { useInfoCardsViewModel } from './features/info/useInfoCardsViewModel.ts';
 import { useSearchOverlayViewModel } from './features/search/useSearchOverlayViewModel.ts';
 import { createAppServices } from './app/services/appServices.ts';
@@ -255,6 +271,7 @@ const {
   disableSearchModalRestore,
   closeSearchModalForInfoTransition,
   setInfo,
+  replaceCurrentInfo,
   setInfoText,
   clearInfo,
   goInfoBack,
@@ -404,13 +421,17 @@ function handleMapAction(
 }
 const {
   colorLegendEntries: activeColorLegendEntries,
+  isRefreshingTrainColorScheme,
   showLayerPicker,
   showDatePicker,
+  datePickerAnchor,
   isSwitchingColorScheme,
-  isSwitchingTrainDate,
   activeTrainDate,
   defaultTrainDate,
+  trainDataFetchDate,
   availableTrainDates,
+  canStepTrainDatePrev,
+  canStepTrainDateNext,
   trainsRevision,
   loadingOverlayRef,
   showInitialLoadingSources,
@@ -430,6 +451,7 @@ const {
   closeDatePicker,
   selectColorScheme,
   selectTrainDate,
+  stepTrainDate,
   retryRuntime,
   dismissUpdatePrompt,
   handleLoadingUpdateAction,
@@ -454,8 +476,37 @@ const {
     dismissArrivalTime();
   },
   onTrainDateSwitched: () => {
-    disableSearchModalRestore();
-    clearInfo();
+    const core = coreService.get();
+    if (!core?.trains) return;
+    const refreshed = refreshInfoPayloadForDate({
+      core,
+      current: info.value,
+      trainTableFilter: trainTableFliter.value,
+      transferFallbackParams: {
+        startTimeMinutes: Number(inputTransferStartTime.value) || 0,
+        minimumTransferMinutes: Number(inputTransferTime.value) || 15,
+        searchWidth: Number(inputTransferCalcWidth.value) || 10,
+        crossStationSpeedKmh: Number(inputTransferCrossStationSpeedKmh.value) || 30,
+        allowCrossStationTransfers: inputTransferCrossStationEnabled.value,
+        routeIdMode: inputTransferRouteIdMode.value,
+        trainFilter: transferCalcTrainLevel.value,
+      },
+    });
+    if (refreshed.nextPayload) {
+      replaceCurrentInfo(refreshed.nextPayload);
+      if (refreshed.pathSelection && !searchSession.showSearchModal.value) {
+        selectionPresentation.presentPathSelection(refreshed.pathSelection, { zoom: false });
+      }
+    }
+    const trainLayer = trainLayerService.get();
+    if (trainLayer?.isVisible?.() && refreshed.highlightedTrainId !== undefined) {
+      if (refreshed.highlightedTrainId) {
+        trainLayer.setHighlightedTrain(refreshed.highlightedTrainId);
+      } else {
+        trainLayer.clearHighlightedTrain();
+      }
+      trainLayer.refreshCurrentFrame();
+    }
   },
 });
 
@@ -502,6 +553,17 @@ const {
 const searchOverlayViewModel = useSearchOverlayViewModel({
   trainsReady,
   trainServiceFilterGroups,
+  dateState: {
+    activeTrainDate,
+    defaultTrainDate,
+    availableTrainDates,
+    showDatePicker,
+    datePickerAnchor,
+    canStepTrainDatePrev,
+    canStepTrainDateNext,
+    toggleDatePicker,
+    stepTrainDate,
+  },
   searchSession,
   unifiedSearchSuggestions,
   routeSearchSuggestions,
@@ -513,6 +575,17 @@ const searchOverlayViewModel = useSearchOverlayViewModel({
 
 const infoCardsViewModel = useInfoCardsViewModel({
   highlightedTrainComparison,
+  dateState: {
+    activeTrainDate,
+    defaultTrainDate,
+    showDatePicker,
+    datePickerAnchor,
+    canStepTrainDatePrev,
+    canStepTrainDateNext,
+    toggleDatePicker,
+    selectTrainDate,
+    stepTrainDate,
+  },
   appShellState,
   searchSession,
   infoSession,
@@ -539,11 +612,14 @@ const layerControlsViewModel = computed(() => ({
   locationActionLabel: locationActionLabel.value,
   showLayerPicker: showLayerPicker.value,
   showDatePicker: showDatePicker.value,
+  datePickerAnchor: datePickerAnchor.value,
   isSwitchingColorScheme: isSwitchingColorScheme.value,
-  isSwitchingTrainDate: isSwitchingTrainDate.value,
+  isRefreshingTrainColorScheme: isRefreshingTrainColorScheme.value,
   activeTrainDate: activeTrainDate.value,
   defaultTrainDate: defaultTrainDate.value,
   availableTrainDates: availableTrainDates.value,
+  canStepTrainDatePrev: canStepTrainDatePrev.value,
+  canStepTrainDateNext: canStepTrainDateNext.value,
   currentColorSchemeLabel: currentColorSchemeOption.value.label,
   colorSchemeOptions: COLOR_SCHEME_OPTIONS,
   colorScheme: jsonConfig.value.colorScheme,
@@ -554,9 +630,8 @@ const layerControlsViewModel = computed(() => ({
   toggleLayerPicker,
   closeLayerPicker,
   toggleDatePicker,
-  closeDatePicker,
+  stepTrainDate,
   selectColorScheme,
-  selectTrainDate,
   toggleTrainLayerVisibility,
   toggleColorLegend,
   toggleBridgeAndTunnel,

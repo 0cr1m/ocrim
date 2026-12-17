@@ -16,6 +16,8 @@ import puppeteer, {
   type Page,
 } from 'puppeteer';
 import { DATA_MANIFEST_VERSION_STORAGE_KEY } from '../../src/platform/service-worker/updateDetection.ts';
+import { pickMetadataDate } from '../../src/data/loadingDates.ts';
+import { getLocalTodayIsoDate, resolveDefaultTrainDate } from '../../src/features/layer-controls/dateCalendar.ts';
 import { TRAIN_SERVICE_FILTER_OPTIONS } from '../../src/presentation/trainService.ts';
 import {
   isTrainActiveOnDate,
@@ -69,7 +71,16 @@ function readTrainQuery(dataPaths: string[], preferReference = false, targetDate
   ).toString());
   assert.ok(isRecord(value));
   const serviceCalendar = prepareTrainServiceCalendar(value);
-  const selectedDate = targetDate ?? serviceCalendar?.defaultDate;
+  const publishDate = pickMetadataDate(value, ['dataFetchDate']) || serviceCalendar?.defaultDate || null;
+  const resolvedDefaultDate = serviceCalendar
+    ? resolveDefaultTrainDate({
+      today: getLocalTodayIsoDate(),
+      publishDate,
+      availableDates: serviceCalendar.dates,
+      fallbackDate: serviceCalendar.defaultDate,
+    })
+    : null;
+  const selectedDate = targetDate ?? resolvedDefaultDate ?? serviceCalendar?.defaultDate;
   const selectedDateIndex = serviceCalendar && selectedDate
     ? serviceCalendar.dateIndexByDate.get(selectedDate) ?? -1
     : -1;
@@ -105,6 +116,7 @@ function readAlternateDateFixture(dataPaths: string[]): {
   defaultDate: string;
   alternateDate: string;
   trainOnlyOnAlternateDate: TrainQuery | null;
+  trainOnlyOnDefaultDate: TrainQuery | null;
 } | null {
   const trainPath = dataPaths.find((file) => /^data\/trains\./.test(file));
   if (!trainPath) return null;
@@ -114,35 +126,44 @@ function readAlternateDateFixture(dataPaths: string[]): {
   if (!isRecord(value)) return null;
   const serviceCalendar = prepareTrainServiceCalendar(value);
   if (!serviceCalendar || serviceCalendar.dates.length < 2) return null;
-  const defaultDate = serviceCalendar.defaultDate;
+  const publishDate = pickMetadataDate(value, ['dataFetchDate']) || serviceCalendar.defaultDate;
+  const defaultDate = resolveDefaultTrainDate({
+    today: getLocalTodayIsoDate(),
+    publishDate,
+    availableDates: serviceCalendar.dates,
+    fallbackDate: serviceCalendar.defaultDate,
+  }) ?? serviceCalendar.defaultDate;
   const defaultIndex = serviceCalendar.dateIndexByDate.get(defaultDate);
   const alternateDate = serviceCalendar.dates.find((date) => date !== defaultDate);
   if (defaultIndex === undefined || !alternateDate) return null;
   const alternateIndex = serviceCalendar.dateIndexByDate.get(alternateDate)!;
 
   let trainOnlyOnAlternateDate: TrainQuery | null = null;
+  let trainOnlyOnDefaultDate: TrainQuery | null = null;
   for (const train of Object.values(value)) {
     if (!isRecord(train) || typeof train.id !== 'string' || typeof train.name !== 'string'
       || !Array.isArray(train.stops) || train.stops.length < 2 || !isRecord(train.route)
       || !Array.isArray(train.route.paths) || train.route.paths.length === 0) continue;
     const activeOnDefault = isTrainActiveOnDate(train.serviceDays, serviceCalendar, defaultIndex);
     const activeOnAlternate = isTrainActiveOnDate(train.serviceDays, serviceCalendar, alternateIndex);
-    if (!activeOnDefault && activeOnAlternate) {
-      const first = train.stops[0];
-      const last = train.stops.at(-1);
-      if (isRecord(first) && typeof first.station === 'string'
-        && isRecord(last) && typeof last.station === 'string') {
-        trainOnlyOnAlternateDate = {
-          id: train.id,
-          name: train.name,
-          origin: first.station,
-          destination: last.station,
-        };
-        break;
-      }
+    const first = train.stops[0];
+    const last = train.stops.at(-1);
+    if (!isRecord(first) || typeof first.station !== 'string'
+      || !isRecord(last) || typeof last.station !== 'string') continue;
+    const query: TrainQuery = {
+      id: train.id,
+      name: train.name,
+      origin: first.station,
+      destination: last.station,
+    };
+    if (!activeOnDefault && activeOnAlternate && !trainOnlyOnAlternateDate) {
+      trainOnlyOnAlternateDate = query;
+    } else if (activeOnDefault && !activeOnAlternate && !trainOnlyOnDefaultDate) {
+      trainOnlyOnDefaultDate = query;
     }
+    if (trainOnlyOnAlternateDate && trainOnlyOnDefaultDate) break;
   }
-  return { defaultDate, alternateDate, trainOnlyOnAlternateDate };
+  return { defaultDate, alternateDate, trainOnlyOnAlternateDate, trainOnlyOnDefaultDate };
 }
 
 interface ServiceWorkerState {
@@ -876,17 +897,27 @@ async function verifyTransferArrivalChart(page: Page, train: TrainQuery, inspect
 }
 
 /**
- * 功能：在离线状态下通过右上角日历按钮切换日期并重新加载，确认新日期车次生效后切回默认日期。
+ * 功能：在离线状态下通过搜索栏、图层面板与底部列车时间条三处入口无阻塞切换日期，确认内存瞬切不弹遮罩、不清空详情卡片。
  * 输入：已就绪的离线页面与离线数据资源路径。输出：无。
- * 副作用：打开日期面板、切换日期重载、按需验证当日车次查询并恢复默认日期。
+ * 副作用：打开共享日期面板、切换日期验证就地刷新与三处入口同步，最终恢复默认日期。
  */
 async function verifyOfflineDateSwitch(page: Page, dataPaths: string[]): Promise<void> {
   const plan = readAlternateDateFixture(dataPaths);
   if (!plan) return;
 
-  const dateToggle = 'button[aria-controls="date-picker-panel"]';
-  await page.waitForSelector(dateToggle, { visible: true });
-  await page.click(dateToggle);
+  // 折叠态搜索栏不应显示日期按钮；展开搜索面板后通过标题栏日期胶囊切日（且切日不关闭搜索面板）
+  const expandedDateTrigger = '.search-expanded-panel .query-date-trigger[aria-controls="date-picker-panel"]';
+  if (!(await page.$(expandedDateTrigger))) {
+    assert.equal(await page.$('.search-collapsed-date-btn'), null, '折叠态搜索栏不应显示日期按钮');
+    await page.click('.search-input-trigger');
+  }
+  await page.waitForSelector(expandedDateTrigger, { visible: true });
+  assert.equal(
+    await page.$eval(expandedDateTrigger, (el) => (el as HTMLButtonElement).dataset.activeDate),
+    plan.defaultDate,
+    '初始默认日期应优先采用今天，超出建议范围时回落至建议范围最后一天',
+  );
+  await page.click(expandedDateTrigger);
   await page.waitForSelector('#date-picker-panel', { visible: true });
   assert.equal(await page.$('#layer-picker-panel'), null, '打开日期面板时图层面板应保持关闭');
 
@@ -901,29 +932,103 @@ async function verifyOfflineDateSwitch(page: Page, dataPaths: string[]): Promise
   assert.match(await page.$eval('.date-recommended-note', (el) => el.textContent || ''), /建议选择/);
   await page.click(targetCell);
   await page.waitForSelector('#date-picker-panel', { hidden: true });
-  await waitForApplicationReady(page);
+  assert.equal(await page.$('.loading-overlay'), null, '内存瞬切日期不应弹出全屏加载遮罩');
+  assert.ok(await page.$('.search-expanded-panel'), '在展开搜索面板中切日不应强制关闭搜索面板');
 
   await page.waitForFunction((expectedDate: string) => {
-    const button = document.querySelector<HTMLButtonElement>('button[aria-controls="date-picker-panel"]');
-    return Boolean(button?.classList.contains('has-custom-date') && button.title.includes(expectedDate));
+    const button = document.querySelector<HTMLButtonElement>('.search-expanded-panel .query-date-trigger[aria-controls="date-picker-panel"]');
+    return Boolean(button && button.dataset.activeDate === expectedDate);
   }, {}, plan.alternateDate);
 
+  await page.click('button[aria-label="关闭搜索面板"]');
+  await page.waitForSelector('.search-input-trigger', { visible: true });
+  assert.equal(await page.$('.search-collapsed-date-btn'), null, '收起搜索栏后折叠态不显示日期按钮');
+
+  // 入口 3：列车图层底部时间条日期胶囊同步展示当前日期且可弹出共享日历
+  await page.click('button[aria-label="切换火车图层显示"]');
+  await page.waitForSelector('.ol-control-time-date-btn', { visible: true });
+  assert.equal(
+    await page.$eval('.ol-control-time-date-btn', (el) => (el as HTMLButtonElement).dataset.activeDate),
+    plan.alternateDate,
+    '列车图层时间条应同步显示当前日期',
+  );
+  await page.click('.ol-control-time-date-btn');
+  await page.waitForSelector('#date-picker-panel', { visible: true });
+  await page.click('#date-picker-panel .date-picker-close');
+  await page.waitForSelector('#date-picker-panel', { hidden: true });
+  await page.click('button[aria-label="切换火车图层显示"]');
+
+  // 若存在次日特有车次，先打开该车次详情，随后通过入口 2（图层面板内统计日期）切回默认日并验证详情卡片就地刷新不清空
   if (plan.trainOnlyOnAlternateDate) {
     await verifyTrainQuery(page, plan.trainOnlyOnAlternateDate);
-    await page.click('.info-card-close');
-    await page.waitForSelector('.info-cards-container', { hidden: true });
   }
 
-  // 使用“回到默认”直接恢复默认开行日期
-  await page.click(dateToggle);
+  // 入口 2：图层面板内“统计日期”入口
+  await page.click('button[aria-controls="layer-picker-panel"]');
+  const layerDateTrigger = '#layer-picker-panel [data-date-picker-trigger="layer"]';
+  await page.waitForSelector(layerDateTrigger, { visible: true });
+  assert.equal(
+    await page.$eval(layerDateTrigger, (el) => (el as HTMLButtonElement).dataset.activeDate),
+    plan.alternateDate,
+  );
+  await page.click(layerDateTrigger);
   await page.waitForSelector('#date-picker-panel', { visible: true });
-  await page.click('.date-picker-reset-btn');
+  assert.equal(await page.$('.date-picker-reset-btn'), null, '日期浮层顶部不应再显示回到默认按钮');
+  const defaultCell = `.date-cell-btn[data-date="${plan.defaultDate}"]`;
+  const backDirection = plan.defaultDate < plan.alternateDate ? '上一月' : '下一月';
+  for (let steps = 0; steps < 6 && !(await page.$(defaultCell)); steps += 1) {
+    await page.click(`button[aria-label="${backDirection}"]`);
+  }
+  await page.waitForSelector(defaultCell, { visible: true });
+  await page.click(defaultCell);
   await page.waitForSelector('#date-picker-panel', { hidden: true });
-  await waitForApplicationReady(page);
-  await page.waitForFunction((expectedDate: string) => {
-    const button = document.querySelector<HTMLButtonElement>('button[aria-controls="date-picker-panel"]');
-    return Boolean(button && !button.classList.contains('has-custom-date') && button.title.includes(expectedDate));
-  }, {}, plan.defaultDate);
+  assert.equal(await page.$('.loading-overlay'), null, '切回默认日期不应弹出全屏加载遮罩');
+
+  if (plan.trainOnlyOnAlternateDate) {
+    // 车次详情应就地保留并提示当日不按此时刻表开行，而非清空关闭
+    await page.waitForSelector('.train-mini-calendar-inactive', { visible: true });
+    await page.click('.info-card-close');
+    await page.waitForSelector('.info-cards-container', { hidden: true });
+    if (await page.$('.search-expanded-panel')) {
+      await page.click('button[aria-label="关闭搜索面板"]');
+    }
+  } else if (plan.trainOnlyOnDefaultDate) {
+    // 在默认日打开仅默认日开行的车次，直接点击开行日历切至备选日验证就地刷新不清空，随后切回默认日
+    await verifyTrainQuery(page, plan.trainOnlyOnDefaultDate);
+    assert.equal(
+      await page.$('.info-cards-container .train-card-header .query-date-trigger'),
+      null,
+      '车次详情卡右上角不应重复放置日期按钮',
+    );
+    const clickTrainCalendarDate = async (date: string): Promise<void> => {
+      const cellSelector = `.train-mini-calendar .train-cal-cell[data-date="${date}"]`;
+      if (!(await page.$(cellSelector))) {
+        await page.waitForSelector('.train-mini-calendar-toggle', { visible: true });
+        await page.click('.train-mini-calendar-toggle');
+      }
+      await page.waitForSelector(cellSelector, { visible: true });
+      await page.click(cellSelector);
+    };
+    await clickTrainCalendarDate(plan.alternateDate);
+    await page.waitForSelector('.train-mini-calendar-inactive', { visible: true });
+    await clickTrainCalendarDate(plan.defaultDate);
+    await page.waitForSelector('.train-mini-calendar-inactive', { hidden: true });
+    await page.click('.info-card-close');
+    await page.waitForSelector('.info-cards-container', { hidden: true });
+    if (await page.$('.search-expanded-panel')) {
+      await page.click('button[aria-label="关闭搜索面板"]');
+    }
+  }
+
+  // 通过图层面板确认已恢复默认日期
+  await page.click('button[aria-controls="layer-picker-panel"]');
+  await page.waitForSelector(layerDateTrigger, { visible: true });
+  assert.equal(
+    await page.$eval(layerDateTrigger, (el) => (el as HTMLButtonElement).dataset.activeDate),
+    plan.defaultDate,
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#layer-picker-panel', { hidden: true });
 }
 
 /**
@@ -1259,7 +1364,7 @@ test('mobile map overlays use a circular source toggle and release the hidden fo
     await page.waitForFunction(() => document.querySelector('.info-cards-container')?.getAnimations().every(animation => animation.playState === 'finished'));
     const footerGap = await page.$eval('.info-cards-container', element => innerHeight - element.getBoundingClientRect().bottom);
     assert.ok(footerGap >= 0 && footerGap <= 20, `hidden source toggle leaves ${footerGap}px below the info card`);
-    assert.equal(await page.$$eval('.layer-toggle-btn', elements => elements.filter(element => element.getBoundingClientRect().width > 0).length), 4);
+    assert.equal(await page.$$eval('.layer-toggle-btn', elements => elements.filter(element => element.getBoundingClientRect().width > 0).length), 3);
   } finally {
     await browser.close();
     await closeStaticServer(staticServer.server);

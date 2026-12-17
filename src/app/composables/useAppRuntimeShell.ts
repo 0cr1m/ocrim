@@ -30,6 +30,8 @@ function getUpdateSessionStorage(): Storage | null {
   catch { return null; }
 }
 
+export type DatePickerAnchor = 'search' | 'layer' | 'train';
+
 interface AppRuntimeShellParams {
   createDataLoader?: DataSourceFactory;
   colorSchemeOptionMap: Map<string, { label: string }>;
@@ -67,12 +69,14 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
 
   const showLayerPicker = ref(false);
   const showDatePicker = ref(false);
+  const datePickerAnchor = ref<DatePickerAnchor>('search');
   const isInitialLoading = ref(true);
   const trainLoadingState = ref<TrainLoadingState>({ status: 'idle', message: '' });
   const trainsReady = computed(() => trainLoadingState.value.status === 'ready');
   const trainsRevision = ref(0);
   const activeTrainDate = ref<string | null>(null);
   const defaultTrainDate = ref<string | null>(null);
+  const trainDataFetchDate = ref<string | null>(null);
   const availableTrainDates = ref<string[]>([]);
   const initializationError = ref<string | null>(null);
   const startupRequiresPageReload = ref(false);
@@ -128,7 +132,6 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   const showGlobalLoadingOverlay = computed(() => (
     isInitialLoading.value
     || isSwitchingColorScheme.value
-    || isSwitchingTrainDate.value
     || initializationError.value !== null
     || showUpdatePrompt.value
     || isApplyingServiceWorkerUpdate.value
@@ -138,7 +141,6 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     if (isInitialLoading.value) return '正在加载数据';
     if (isApplyingServiceWorkerUpdate.value) return '正在更新应用';
     if (showUpdatePrompt.value) return '发现版本更新';
-    if (isSwitchingTrainDate.value) return '正在切换日期';
     return '正在加载图层';
   });
   const globalLoadingText = computed(() => {
@@ -177,6 +179,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
 
   const {
     colorLegendEntries,
+    isRefreshingTrainColorScheme,
     cancelRuntimeWork,
     bootstrapRuntime,
     retryBootstrapRuntime,
@@ -188,10 +191,14 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     createDataLoader,
     jsonConfig,
     ...mapRuntimeParams,
+    onBackgroundColorSchemeError: (error) => {
+      if (!isUnmounted) console.error('后台更新车次图层失败', error);
+    },
     onMapReady: () => {
       if (isUnmounted) return;
       performance.mark('ocrim-map-ready');
       isInitialLoading.value = false;
+      syncTrainLayerDateControls();
     },
     onTrainLoadingState: (state) => {
       if (isUnmounted) return;
@@ -202,8 +209,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
       if (isUnmounted) return;
       activeTrainDate.value = calendar.activeDate;
       defaultTrainDate.value = calendar.defaultDate;
+      trainDataFetchDate.value = calendar.dataFetchDate ?? calendar.defaultDate;
       availableTrainDates.value = [...calendar.availableDates];
       trainsRevision.value += 1;
+      syncTrainLayerDateControls();
     },
     setLoadingStatusText: (text: string) => { loadingStatusText.value = text; },
     setLoadingDataDate: (key: string, date: string | null | undefined) => {
@@ -236,6 +245,47 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     },
   });
 
+  const activeTrainDateIndex = computed(() => (
+    activeTrainDate.value ? availableTrainDates.value.indexOf(activeTrainDate.value) : -1
+  ));
+  const canStepTrainDatePrev = computed(() => (
+    trainsReady.value
+    && !isSwitchingColorScheme.value
+    && activeTrainDateIndex.value > 0
+  ));
+  const canStepTrainDateNext = computed(() => (
+    trainsReady.value
+    && !isSwitchingColorScheme.value
+    && activeTrainDateIndex.value >= 0
+    && activeTrainDateIndex.value < availableTrainDates.value.length - 1
+  ));
+
+  const syncTrainLayerDateControls = (): void => {
+    const trainLayer = mapRuntimeParams.trainLayerService.get();
+    if (!trainLayer) return;
+    trainLayer.setDateClickHandler?.(() => {
+      toggleDatePicker('train');
+    });
+    trainLayer.setMidnightCrossHandler?.((deltaDays) => {
+      void stepTrainDate(deltaDays);
+    });
+    trainLayer.setDateInfo?.({
+      activeDate: activeTrainDate.value,
+      isCustomDate: Boolean(
+        activeTrainDate.value
+        && defaultTrainDate.value
+        && activeTrainDate.value !== defaultTrainDate.value,
+      ),
+      interactive: availableTrainDates.value.length > 0,
+    });
+    trainLayer.setDatePickerOpen?.(showDatePicker.value && datePickerAnchor.value === 'train');
+  };
+
+  watch([showDatePicker, datePickerAnchor], () => {
+    const trainLayer = mapRuntimeParams.trainLayerService.get();
+    trainLayer?.setDatePickerOpen?.(showDatePicker.value && datePickerAnchor.value === 'train');
+  });
+
   /**
    * 功能：关闭图层选择浮层。
    * 副作用：修改 `showLayerPicker`。
@@ -251,7 +301,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
    * @returns {void}
    */
   const toggleLayerPicker = () => {
-    if (isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
+    if (isSwitchingColorScheme.value) return;
     showDatePicker.value = false;
     showLayerPicker.value = !showLayerPicker.value;
   };
@@ -266,15 +316,33 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   };
 
   /**
-   * 功能：切换日期选择浮层显隐，并与图层浮层互斥。
-   * 副作用：修改 `showDatePicker` 与 `showLayerPicker`。
-   * @returns {void}
+   * 功能：在指定上下文入口处打开或收起共享日期选择浮层，并与图层浮层互斥。
+   * 副作用：修改 `showDatePicker`、`datePickerAnchor` 与 `showLayerPicker`。
    */
-  const toggleDatePicker = () => {
-    if (!trainsReady.value || isSwitchingColorScheme.value || isSwitchingTrainDate.value) return;
+  const toggleDatePicker = (anchor?: DatePickerAnchor) => {
+    if (!trainsReady.value || isSwitchingColorScheme.value) return;
     if (availableTrainDates.value.length === 0) return;
     showLayerPicker.value = false;
-    showDatePicker.value = !showDatePicker.value;
+    if (showDatePicker.value && (!anchor || anchor === datePickerAnchor.value)) {
+      showDatePicker.value = false;
+      return;
+    }
+    if (anchor) {
+      datePickerAnchor.value = anchor;
+    }
+    showDatePicker.value = true;
+  };
+
+  /**
+   * 功能：按当前打开位置弹出共享日期选择浮层。
+   * 副作用：关闭图层浮层并展示日期选择浮层。
+   */
+  const openDatePicker = (anchor: DatePickerAnchor = 'search') => {
+    if (!trainsReady.value || isSwitchingColorScheme.value) return;
+    if (availableTrainDates.value.length === 0) return;
+    showLayerPicker.value = false;
+    datePickerAnchor.value = anchor;
+    showDatePicker.value = true;
   };
 
   /**
@@ -312,10 +380,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
   };
 
   /**
-   * 功能：切换车次开行日期并重新加载对应日期时刻表，期间展示全局 loading。
+   * 功能：瞬时切换车次开行日期并就地刷新结果，不触发全局 loading 遮罩。
    * 副作用：
    * - 关闭日期浮层并取消在途耗时计算；
-   * - 重新加载指定日期时刻表并通知上层清理过期的详情卡片；
+   * - 在内存中切换目标日期时刻表并通知上层就地刷新当前详情；
    * - 失败时保留原日期时刻表并通过详情栏反馈错误。
    * @param {string} date
    * @returns {Promise<void>}
@@ -329,7 +397,6 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
 
     closeDatePicker();
     onBeforeTrainDateSwitch?.();
-    loadingStatusText.value = `正在切换到 ${date} 时刻表...`;
     isSwitchingTrainDate.value = true;
     const switching = switchTrainDate(date);
     trainDateSwitchPromise = switching;
@@ -346,6 +413,19 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
       if (!isUnmounted) isSwitchingTrainDate.value = false;
       if (trainDateSwitchPromise === switching) trainDateSwitchPromise = null;
     }
+  };
+
+  /**
+   * 功能：按相对天数（±1 等）快速切换前后相邻的可用开行日期。
+   * 副作用：目标日期存在时触发一次非阻塞日期切换。
+   */
+  const stepTrainDate = async (deltaDays: number): Promise<void> => {
+    if (!Number.isSafeInteger(deltaDays) || deltaDays === 0) return;
+    const index = activeTrainDateIndex.value;
+    if (index < 0) return;
+    const targetDate = availableTrainDates.value[index + deltaDays];
+    if (!targetDate) return;
+    await selectTrainDate(targetDate);
   };
 
   let runtimeStartupPromise: Promise<void> | null = null;
@@ -367,6 +447,7 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     trainLoadingState.value = { status: 'idle', message: '' };
     activeTrainDate.value = null;
     defaultTrainDate.value = null;
+    trainDataFetchDate.value = null;
     availableTrainDates.value = [];
     performance.mark('ocrim-start');
     initializationError.value = null;
@@ -517,8 +598,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
 
   return {
     colorLegendEntries,
+    isRefreshingTrainColorScheme,
     showLayerPicker,
     showDatePicker,
+    datePickerAnchor,
     isInitialLoading,
     showInitialLoadingSources,
     syntheticData,
@@ -527,7 +610,10 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     trainsRevision,
     activeTrainDate,
     defaultTrainDate,
+    trainDataFetchDate,
     availableTrainDates,
+    canStepTrainDatePrev,
+    canStepTrainDateNext,
     retryTrains,
     initializationError,
     isSwitchingColorScheme,
@@ -545,9 +631,11 @@ export function useAppRuntimeShell(params: AppRuntimeShellParams) {
     closeLayerPicker,
     toggleLayerPicker,
     closeDatePicker,
+    openDatePicker,
     toggleDatePicker,
     selectColorScheme,
     selectTrainDate,
+    stepTrainDate,
     retryRuntime,
     dismissUpdatePrompt,
     handleLoadingUpdateAction,

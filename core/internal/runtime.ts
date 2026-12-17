@@ -1,11 +1,13 @@
 /** 公共实例的所有权边界；内部状态与缓存只在核心模块间共享。 */
 import type { CoreRuntime as InternalCore } from '../runtime.ts';
 import type { CoreRuntime, RailCore, TrainsCore } from '../contracts.ts';
+import type { MultiDateScheduleStore } from '../normalize/trains.ts';
 import { freezeData, readonlyMap } from './ownedData.ts';
 
 interface OwnedRuntime {
   core: InternalCore;
   trains: TrainsCore | null;
+  multiDateStore: MultiDateScheduleStore | null;
   trainRevision: number;
 }
 const runtimes = new WeakMap<CoreRuntime, OwnedRuntime>();
@@ -42,7 +44,7 @@ export function expose(core: InternalCore): CoreRuntime {
     stationNodes: readonlyMap(core.rail.stationNodes),
     nonPassengerRailwayPoints: freezeData(core.rail.nonPassengerRailwayPoints),
   });
-  const state: OwnedRuntime = { core, trains: trainsView(core), trainRevision: 0 };
+  const state: OwnedRuntime = { core, trains: trainsView(core), multiDateStore: null, trainRevision: 0 };
   const runtime: CoreRuntime = Object.freeze({ rail, get trains() { return state.trains; } });
   runtimes.set(runtime, state);
   return runtime;

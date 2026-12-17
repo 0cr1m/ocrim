@@ -38,6 +38,7 @@ export interface TrainLoadingState {
 export interface TrainScheduleCalendarInfo {
   activeDate: string | null;
   defaultDate: string | null;
+  dataFetchDate?: string | null;
   availableDates: readonly string[];
 }
 

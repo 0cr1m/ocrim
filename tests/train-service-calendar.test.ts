@@ -31,14 +31,22 @@ import {
 import { CURRENT_RAIL_SYSTEM_PROFILE, isValidTrainReference } from '../core/rules.ts';
 import { buildUnifiedSearchSuggestions } from '../src/features/search/searchSuggestions.ts';
 import {
+  buildStationSearchResult,
   buildTrainPreviewSelection,
   buildTrainSearchResult,
+  buildWaySearchResult,
 } from '../src/features/search/searchUseCases.ts';
+import { refreshInfoPayloadForDate } from '../src/features/info/refreshInfoForDate.ts';
+import { buildTransferCalculationResult } from '../src/features/transfer/transferUseCases.ts';
+import { TrainLayerController } from '../src/map/controllers/trainLayerController.ts';
 import {
   compressOperatingDateRanges,
   formatOperatingDateSummary,
 } from '../src/features/search/search.viewmodels.ts';
-import { buildTrainMiniCalendarView } from '../src/features/info/trainScheduleCalendar.ts';
+import {
+  buildTrainMiniCalendarView,
+  summarizeTrainOperatingPattern,
+} from '../src/features/info/trainScheduleCalendar.ts';
 import { buildTransferHoverPreview, buildTransferTimeline } from '../src/features/transfer/transfer.viewmodels.ts';
 import { createColorScheme } from '../src/map/styles/colorScheme.ts';
 import { getStationsWithPassenger } from '../preprocess/pipeline/data-process-2.ts';
@@ -56,6 +64,7 @@ import {
   formatChineseWeekday,
   parseIsoDate,
   resolveAvailableMonthBounds,
+  resolveDefaultTrainDate,
   resolveRecommendedDateRange,
   shiftYearMonth,
 } from '../src/features/layer-controls/dateCalendar.ts';
@@ -328,9 +337,48 @@ test('dateCalendar helpers build Monday-first grids, weekday labels and month bo
     resolveRecommendedDateRange('2026-10-01', ['2026-10-01', '2026-10-02']),
     { start: '2026-10-01', end: '2026-10-02' },
   );
+
+  // 默认日期：今天在建议范围内取今天，超出建议范围回落到建议范围最后一天
+  const sampleAvailable = ['2026-12-01', '2026-12-11', '2026-12-16', '2026-12-25', '2026-12-26'];
+  assert.equal(
+    resolveDefaultTrainDate({
+      today: '2026-12-16',
+      publishDate: '2026-12-11',
+      availableDates: sampleAvailable,
+      fallbackDate: '2026-12-11',
+    }),
+    '2026-12-16',
+  );
+  assert.equal(
+    resolveDefaultTrainDate({
+      today: '2026-12-26',
+      publishDate: '2026-12-11',
+      availableDates: sampleAvailable,
+      fallbackDate: '2026-12-11',
+    }),
+    '2026-12-25',
+  );
+  assert.equal(
+    resolveDefaultTrainDate({
+      today: '2026-12-05',
+      publishDate: '2026-12-11',
+      availableDates: sampleAvailable,
+      fallbackDate: '2026-12-11',
+    }),
+    '2026-12-25',
+  );
+  assert.equal(
+    resolveDefaultTrainDate({
+      today: '2026-12-16',
+      publishDate: '2026-10-01',
+      availableDates: ['2026-10-01', '2026-10-02'],
+      fallbackDate: '2026-10-01',
+    }),
+    '2026-10-02',
+  );
 });
 
-test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuilds train-dependent color schemes', async () => {
+test('data pipeline switchTrainDate switches dates in memory without refetching or flashing trainLayer and refreshes train-dependent color schemes in background', async () => {
   const osm = buildCompactPublishedOsmData(buildMinimalOsm());
   const packed = await buildValidatedPackedTrainSchedule(osm, buildMultiDateRawSchedule()) as RawTrainScheduleMap;
   const runtimeConfig: RuntimeConfig & { colorScheme: string } = {
@@ -357,9 +405,12 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
   let trainLayerClears = 0;
   let trainLayerHighlightClears = 0;
   let trainLayerRefreshes = 0;
+  let trainLayerVisible = false;
+  let highlightedTrainId: string | null = 'CR:G13';
   let trainCacheReleases = 0;
   let fetchTrainCalls = 0;
-  let mapRefreshes = 0;
+  const refreshingStates: boolean[] = [];
+  const trainLayerDateUpdates: Array<{ activeDate: string | null; isCustomDate?: boolean }> = [];
   const calendarUpdates: TrainScheduleCalendarInfo[] = [];
   const dataDates: Record<string, string> = {};
 
@@ -367,13 +418,21 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
     isRebuildingStyleLayers: false,
     compressed_Linelayers: [],
     attachCore: () => undefined,
-    refresh: () => { mapRefreshes += 1; },
+    refresh: () => undefined,
   };
   const trainLayerStub = {
     setCore: () => undefined,
-    clearHighlightedTrain: () => { trainLayerHighlightClears += 1; },
+    isVisible: () => trainLayerVisible,
+    getHighlightedTrain: () => highlightedTrainId,
+    clearHighlightedTrain: () => {
+      trainLayerHighlightClears += 1;
+      highlightedTrainId = null;
+    },
     clearFeatures: () => { trainLayerClears += 1; },
     refreshCurrentFrame: () => { trainLayerRefreshes += 1; },
+    setDateInfo: (info: { activeDate: string | null; isCustomDate?: boolean }) => {
+      trainLayerDateUpdates.push(info);
+    },
   };
 
   const colorSchemeRuntime = createColorSchemeRuntime({
@@ -388,6 +447,8 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
     stopTrainLayerTicker: () => undefined,
     resumeTrainLayerTicker: () => undefined,
     isTrainLayerTickerRunning: () => false,
+    onTrainColorSchemeRefreshing: (refreshing) => { refreshingStates.push(refreshing); },
+    trainRefreshDebounceMs: 0,
   });
 
   const pipeline = createDataPipelineRuntime({
@@ -421,8 +482,9 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
     initializeLayerRuntimeState: () => undefined,
     mountStyleLayers: async () => undefined,
     prepareInitialColorScheme: colorSchemeRuntime.prepareInitialColorScheme,
-    refreshTrainDependentColorSchemes: colorSchemeRuntime.refreshTrainDependentColorSchemes,
+    scheduleTrainDependentColorSchemeRefresh: colorSchemeRuntime.scheduleTrainDependentColorSchemeRefresh,
     startTrainLayerTicker: () => undefined,
+    getTodayIsoDate: () => '2026-10-14',
   });
 
   await pipeline.initializeDataPipeline();
@@ -432,28 +494,45 @@ test('data pipeline switchTrainDate reloads trains, resets trainLayer and rebuil
   assert.equal(calendarUpdates[0]!.activeDate, '2026-10-14');
   assert.equal(calendarUpdates[0]!.defaultDate, '2026-10-14');
   assert.deepEqual(calendarUpdates[0]!.availableDates, ['2026-10-14', '2026-10-15', '2026-10-16']);
+  const fetchCallsBeforeSwitch = fetchTrainCalls;
+  const cacheReleasesBeforeSwitch = trainCacheReleases;
 
+  // 列车图层隐藏时切日：零网络重读、零 clearFeatures、零列车图层重绘，后台触发一次 traincount 配色刷新
   const rebuildsBeforeSwitch = styleRebuilds;
   await pipeline.switchTrainDate('2026-10-16');
   assert.equal(coreValue!.trains?.activeDate, '2026-10-16');
   assert.equal(getTrainByReference(coreValue!, 'CR:G13')?.type, 'CR400BF-Z');
   assert.ok(getTrainByReference(coreValue!, 'CR:K9'));
-  assert.equal(trainLayerHighlightClears, 1);
-  assert.equal(trainLayerClears, 1);
-  assert.equal(trainLayerRefreshes, 1);
-  assert.equal(styleRebuilds, rebuildsBeforeSwitch + 1, 'traincount 配色在切换日期后应自动重建');
+  assert.equal(fetchTrainCalls, fetchCallsBeforeSwitch, '内存中瞬切日期不应重新读取 trains.json');
+  assert.equal(trainCacheReleases, cacheReleasesBeforeSwitch);
+  assert.equal(trainLayerClears, 0, '切日不应调用 clearFeatures 造成列车闪白');
+  assert.equal(trainLayerHighlightClears, 0, '新日期仍存在 CR:G13 时应保留高亮');
+  assert.equal(trainLayerRefreshes, 0, '列车图层未开启时切日不应触发重绘');
   assert.equal(dataDates.trains, '2026-10-16');
   assert.equal(calendarUpdates.at(-1)?.activeDate, '2026-10-16');
   assert.equal(calendarUpdates.at(-1)?.defaultDate, '2026-10-14');
-  assert.ok(fetchTrainCalls >= 2);
-  assert.ok(trainCacheReleases >= 2);
-  assert.ok(mapRefreshes >= 2);
+  assert.deepEqual(trainLayerDateUpdates.at(-1), { activeDate: '2026-10-16', isCustomDate: true, interactive: true });
 
-  // 切到不依赖车次的配色后，再次切日不应额外触发样式图层重建
+  // 等待后台非阻塞配色刷新完成（含 finally 释放刷新态）
+  for (let i = 0; i < 20 && (styleRebuilds === rebuildsBeforeSwitch || refreshingStates.at(-1) !== false); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(styleRebuilds, rebuildsBeforeSwitch + 1, 'traincount 配色在切换日期后应在后台自动重建');
+  assert.deepEqual(refreshingStates, [true, false]);
+
+  // 开启列车图层并高亮仅在 10-14/10-16 开行的 TR:101，再切到默认配色 + 10-15：
+  // 应平滑重绘一次列车图层并清理在 10-15 停运的 TR:101 高亮，同时 default 配色不触发样式重建
   await colorSchemeRuntime.switchColorScheme('default');
+  trainLayerVisible = true;
+  highlightedTrainId = 'TR:101';
   const rebuildsAfterDefault = styleRebuilds;
   await pipeline.switchTrainDate('2026-10-15');
   assert.equal(coreValue!.trains?.activeDate, '2026-10-15');
+  assert.equal(trainLayerHighlightClears, 1, '新日期不再开行 TR:101 时应清除过期高亮');
+  assert.equal(trainLayerClears, 0);
+  assert.equal(trainLayerRefreshes, 1, '列车图层可见时切日应平滑重绘当前帧');
+  assert.equal(fetchTrainCalls, fetchCallsBeforeSwitch);
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(styleRebuilds, rebuildsAfterDefault, 'default 配色不依赖车次，切换日期无需重建样式图层');
 
   // 非法日期应失败并保持 2026-10-15 不变
@@ -1177,8 +1256,8 @@ test('train detail shows operating dates, multiple query dates and clickable pas
   assert.equal(openPast.highlightedTrainId, '');
 });
 
-test('buildTrainMiniCalendarView renders 3-week default window with unique query dot, boxed in-transit origins and expanded range', () => {
-  // 1. 前日跨夜承接车次（12-11 查询，12-10 始发在途，12-11 未始发，12-12 再次开行）
+test('buildTrainMiniCalendarView renders 1-week default window with pattern summary, continuous operating bands, unique query dot, boxed in-transit origins and expanded range', () => {
+  // 1. 前日跨夜承接车次（12-11 周五查询，12-10 周四始发在途，12-11 未始发，12-12 周六再次开行）
   const carryOver = buildTrainMiniCalendarView({
     activeDate: '2026-12-11',
     queryOriginDates: ['2026-12-10'],
@@ -1187,15 +1266,14 @@ test('buildTrainMiniCalendarView renders 3-week default window with unique query
     expanded: false,
   });
   assert.ok(carryOver);
-  assert.equal(carryOver.headerLabel, '2026年11–12月');
-  assert.equal(carryOver.weeks.length, 3);
+  assert.equal(carryOver.headerLabel, '12月');
+  assert.equal(carryOver.weeks.length, 1);
   assert.equal(carryOver.canExpand, true);
+  assert.equal(carryOver.hasHiddenCarryOverOrigin, false);
   const flatCarry = carryOver.weeks.flat();
-  assert.equal(flatCarry.length, 21);
-  assert.equal(flatCarry[0]!.date, '2026-11-30');
-  assert.equal(flatCarry[0]!.showMonthPrefix, true);
-  assert.equal(flatCarry.find((c) => c.date === '2026-12-01')?.showMonthPrefix, true);
-  assert.equal(flatCarry.at(-1)!.date, '2026-12-20');
+  assert.equal(flatCarry.length, 7);
+  assert.equal(flatCarry[0]!.date, '2026-12-07');
+  assert.equal(flatCarry.at(-1)!.date, '2026-12-13');
   // 查询日圆点唯一
   assert.deepEqual(flatCarry.filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
   // 12-10 加框并高亮，12-11 仅圆点不高亮不加框，12-12 仅高亮不加框
@@ -1206,20 +1284,32 @@ test('buildTrainMiniCalendarView renders 3-week default window with unique query
   assert.deepEqual({ q: c11.isQueryDate, box: c11.isInTransitOrigin, op: c11.isOperating }, { q: true, box: false, op: false });
   assert.deepEqual({ q: c12.isQueryDate, box: c12.isInTransitOrigin, op: c12.isOperating }, { q: false, box: false, op: true });
 
-  // 2. 每日跨夜车（12-10 和 12-11 两日开行的车都在路上 -> 两日均加框，但圆点仅在 12-11）
+  // 2. 每日跨夜车（12-10 和 12-11 两日开行的车都在路上 -> 两日均加框，圆点仅在 12-11，连续开行条首尾圆角正确）
   const dailyOvernight = buildTrainMiniCalendarView({
     activeDate: '2026-12-11',
     queryOriginDates: ['2026-12-10', '2026-12-11'],
     operatingDates: ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'],
     expanded: false,
   })!;
+  assert.equal(dailyOvernight.summaryLabel, '12/9–12/12 每日（4天）');
   const flatOvernight = dailyOvernight.weeks.flat();
   assert.deepEqual(flatOvernight.filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
   assert.deepEqual(flatOvernight.filter((c) => c.isInTransitOrigin).map((c) => c.date), ['2026-12-10', '2026-12-11']);
-  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isOperating, true);
-  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isInTransitOrigin, false);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isOperatingStart, true);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-09')?.isOperatingEnd, false);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-10')?.isOperatingStart, false);
+  assert.equal(flatOvernight.find((c) => c.date === '2026-12-12')?.isOperatingEnd, true);
 
-  // 3. 查看远期调图版本（12-11 查询，但该版本 12-28 起才开行）：默认锚定到 12-28 上下各一周，展开后覆盖 12-11 圆点
+  // 3. 周一跨夜承接（12-14 周一查询，12-13 周日始发仍在途，单周视图标记 hasHiddenCarryOverOrigin）
+  const mondayCarryOver = buildTrainMiniCalendarView({
+    activeDate: '2026-12-14',
+    queryOriginDates: ['2026-12-13', '2026-12-14'],
+    operatingDates: ['2026-12-13', '2026-12-14', '2026-12-15'],
+    expanded: false,
+  })!;
+  assert.equal(mondayCarryOver.hasHiddenCarryOverOrigin, true);
+
+  // 4. 查看远期调图版本（12-11 查询，但该版本 12-28 起才开行）：默认锚定到 12-28 所在单周，展开后覆盖 12-11 圆点
   const futureVariantCompact = buildTrainMiniCalendarView({
     activeDate: '2026-12-11',
     queryOriginDates: [],
@@ -1228,7 +1318,8 @@ test('buildTrainMiniCalendarView renders 3-week default window with unique query
     expanded: false,
   })!;
   assert.equal(futureVariantCompact.anchorDate, '2026-12-28');
-  assert.equal(futureVariantCompact.headerLabel, '2026年12月–2027年1月');
+  assert.equal(futureVariantCompact.weeks.length, 1);
+  assert.equal(futureVariantCompact.headerLabel, '2026/12–2027/1');
   assert.deepEqual(futureVariantCompact.weeks.flat().filter((c) => c.isInTransitOrigin), []);
   assert.ok(futureVariantCompact.weeks.flat().some((c) => c.date === '2026-12-28' && c.isOperating));
 
@@ -1241,4 +1332,274 @@ test('buildTrainMiniCalendarView renders 3-week default window with unique query
   })!;
   assert.ok(futureVariantExpanded.weeks.length > 3);
   assert.deepEqual(futureVariantExpanded.weeks.flat().filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
+
+  // 5. 开行规律摘要覆盖每日、周末与单日
+  const twoWeeks = Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 7).padStart(2, '0')}`);
+  assert.equal(summarizeTrainOperatingPattern(twoWeeks, twoWeeks), '每日开行（14天）');
+  assert.equal(
+    summarizeTrainOperatingPattern(['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-18', '2026-12-19', '2026-12-20'], twoWeeks),
+    '逢周五至周日（6天）',
+  );
+  assert.equal(summarizeTrainOperatingPattern(['2026-12-17'], twoWeeks), '仅 12/17 开行');
+});
+
+test('core replaceTrainsAsync(core, undefined, { date }) switches dates purely in memory with frozen snapshots and atomic error recovery', async () => {
+  const osm = buildCompactPublishedOsmData(buildMinimalOsm());
+  const packed = await buildValidatedPackedTrainSchedule(osm, buildMultiDateRawSchedule()) as RawTrainScheduleMap;
+  const core = createCoreFromOsmData(osm);
+
+  const day14 = await replaceTrainsAsync(core, packed);
+  assert.equal(day14.activeDate, '2026-10-14');
+  assert.equal(day14.trainsMap.get('CR:G13')?.type, 'CR400AF');
+  assert.equal(day14.trainsMap.has('CR:K9'), false);
+
+  const day16 = await replaceTrainsAsync(core, undefined, { date: '2026-10-16' });
+  assert.equal(day16.activeDate, '2026-10-16');
+  assert.equal(day16.trainsMap.get('CR:G13')?.type, 'CR400BF-Z');
+  assert.equal(day16.trainsMap.has('CR:K9'), true);
+  // 旧快照与新快照都深度冻结且互不影响
+  assert.equal(day14.trainsMap.get('CR:G13')?.type, 'CR400AF');
+  assert.ok(Object.isFrozen(day16.trainsMap.get('CR:G13')));
+  assert.ok(Object.isFrozen(day16.trainsMap.get('CR:G13')?.stops));
+  assert.ok(Object.isFrozen(day16.trainsMap.get('CR:G13')?.serviceDayOffsets));
+  assert.ok(Object.isFrozen(day16.trainIdsByName.get('G13')));
+
+  // 无效日期保持原状
+  await assert.rejects(replaceTrainsAsync(core, undefined, { date: '2026-11-01' }), RangeError);
+  assert.equal(core.trains?.activeDate, '2026-10-16');
+
+  // 缺 date 参数抛 TypeError
+  await assert.rejects(
+    replaceTrainsAsync(core, undefined, {} as { date: string }),
+    TypeError,
+  );
+
+  // 清空时刻表后不再支持内存切日
+  await replaceTrainsAsync(core, null);
+  await assert.rejects(replaceTrainsAsync(core, undefined, { date: '2026-10-14' }), RangeError);
+});
+
+test('refreshInfoPayloadForDate updates train, station table, way and transfer cards in place across date switches', async () => {
+  const osm = buildCompactPublishedOsmData(buildMinimalOsm());
+  const packed = await buildValidatedPackedTrainSchedule(osm, buildMultiDateRawSchedule()) as RawTrainScheduleMap;
+  const core = createCoreFromOsmData(osm);
+  await replaceTrainsAsync(core, packed, { date: '2026-10-14' });
+
+  const fallbackTransfer = {
+    startTimeMinutes: 0,
+    minimumTransferMinutes: 15,
+    searchWidth: 5,
+    crossStationSpeedKmh: 30,
+    allowCrossStationTransfers: true,
+    routeIdMode: 'city' as const,
+    trainFilter: {},
+  };
+
+  // 1. 列车卡：CR:G13 在 10-14 为 CR400AF，切到 10-16 就地切换为 CR400BF-Z
+  const initialTrain = buildTrainSearchResult({
+    core,
+    trainReference: 'CR:G13',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  }).infoPayload!;
+  await replaceTrainsAsync(core, undefined, { date: '2026-10-16' });
+  const refreshedG13 = refreshInfoPayloadForDate({
+    core,
+    current: { ...initialTrain, routeDetailLevel: 2 },
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(refreshedG13.nextPayload?.mode, 'train');
+  if (refreshedG13.nextPayload?.mode === 'train') {
+    assert.equal(refreshedG13.nextPayload.trainModelType, 'CR400BF-Z');
+    assert.equal(refreshedG13.nextPayload.routeDetailLevel, 2, '就地刷新应保留线路展开层级');
+    assert.equal(refreshedG13.nextPayload.activeDate, '2026-10-16');
+  }
+
+  // 2. 单版本车次 CR:K9 在 10-16 开行，切回 10-14 停运日时仍保留车次卡片并清空 queryDates
+  const initialK9 = buildTrainSearchResult({
+    core,
+    trainReference: 'CR:K9',
+    trainTableFilter: {},
+    formatDuration: (m) => `${m}m`,
+    formatDurationCompact: (m) => `${m}m`,
+  }).infoPayload!;
+  await replaceTrainsAsync(core, undefined, { date: '2026-10-14' });
+  const refreshedK9OffDay = refreshInfoPayloadForDate({
+    core,
+    current: initialK9,
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(refreshedK9OffDay.nextPayload?.mode, 'train');
+  if (refreshedK9OffDay.nextPayload?.mode === 'train') {
+    assert.equal(refreshedK9OffDay.nextPayload.activeDate, '2026-10-14');
+    assert.deepEqual(refreshedK9OffDay.nextPayload.queryDates, []);
+    assert.equal(refreshedK9OffDay.highlightedTrainId, '');
+  }
+
+  // 3. 车站表格：保持排序方式，跨日就地更新列车集合
+  const stationTable14 = buildStationSearchResult({ core, stations: [['CR:甲站']] }).infoPayload!;
+  stationTable14.sortBy = 'arrive';
+  stationTable14.sortDir = 'desc';
+  assert.equal(Object.values(stationTable14.trainTable).some((row) => row.trainId === 'CR:K9'), false);
+  await replaceTrainsAsync(core, undefined, { date: '2026-10-16' });
+  const refreshedTable16 = refreshInfoPayloadForDate({
+    core,
+    current: stationTable14,
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(refreshedTable16.nextPayload?.mode, 'table');
+  if (refreshedTable16.nextPayload?.mode === 'table') {
+    assert.equal(refreshedTable16.nextPayload.sortBy, 'arrive');
+    assert.equal(refreshedTable16.nextPayload.sortDir, 'desc');
+    assert.equal(Object.values(refreshedTable16.nextPayload.trainTable).some((row) => row.trainId === 'CR:K9'), true);
+  }
+
+  // 4. 路段详情与换乘结果就地刷新
+  const way16 = buildWaySearchResult({ core, wayIds: [0] }).infoPayload!;
+  assert.equal(way16.trains.some((item) => item.trainId === 'CR:K9'), true);
+  const transfer16 = buildTransferCalculationResult({
+    core,
+    fromStationInput: 'CR:甲站',
+    toStationInput: 'CR:乙站',
+    startTimeInput: 0,
+    calcWidthInput: 5,
+    transferTimeInput: 15,
+    crossStationSpeedKmhInput: 30,
+    allowCrossStationTransfers: true,
+    routeIdModeInput: 'city',
+    trainFilter: {},
+    formatDurationCompact: (m) => `${m}m`,
+  }).infoPayload!;
+  assert.ok(transfer16.transferQueryParams);
+
+  await replaceTrainsAsync(core, undefined, { date: '2026-10-14' });
+  const refreshedWay14 = refreshInfoPayloadForDate({
+    core,
+    current: way16,
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(refreshedWay14.nextPayload?.mode, 'way');
+  if (refreshedWay14.nextPayload?.mode === 'way') {
+    assert.equal(refreshedWay14.nextPayload.trains.some((item) => item.trainId === 'CR:K9'), false);
+  }
+  const refreshedTransfer14 = refreshInfoPayloadForDate({
+    core,
+    current: transfer16,
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(refreshedTransfer14.nextPayload?.mode, 'transfer');
+  assert.ok(refreshedTransfer14.nextPayload?.mode === 'transfer' && refreshedTransfer14.nextPayload.result.length > 0);
+
+  // 5. 铁路拓扑 / 文本等非车次卡片不受切日影响
+  const railUnchanged = refreshInfoPayloadForDate({
+    core,
+    current: { mode: 'rail', name: '测试线', chains: [], stationProjection: [] },
+    trainTableFilter: {},
+    transferFallbackParams: fallbackTransfer,
+  });
+  assert.equal(railUnchanged.nextPayload, null);
+});
+
+test('TrainLayerController tick reports midnight crossings cleanly when midnightCrossHandler is attached', () => {
+  const crossed: Array<1 | -1> = [];
+  let now = 0;
+  const controller = Object.assign(Object.create(TrainLayerController.prototype) as TrainLayerController, {
+    clock: { now: () => now, localTimeMinutes: () => 1439 },
+    isPageHidden: () => true,
+    trainLayerVisible: true,
+    trainLayerTime: 1439,
+    trainLayerTimeFactorLevel: 1,
+    trainLayerTimeFactorMap: [0, 1, 2, 5, 10, 20, 50, 100, 200, 500],
+    lastUpdateTime: 0,
+    lastRenderedTrainLayerTime: null,
+    lastRenderedTrainHighLight: null,
+    trainHighLight: null,
+    midnightCrossHandler: null,
+    timeLabel: { innerText: '' },
+    timeSlider: { value: '1439', setAttribute: () => undefined },
+  });
+  controller.setMidnightCrossHandler((delta) => crossed.push(delta));
+
+  // 正向推进 2 分钟：1439 -> 00:01（跨午夜 +1 天）
+  now = 120_000;
+  controller.tick(false, null, true);
+  assert.deepEqual(crossed, [1]);
+  assert.equal(Math.round(controller.getCurrentTime()), 1);
+
+  // 反向倒退 2 分钟：00:01 -> 23:59（跨午夜 -1 天）
+  controller.trainLayerTimeFactorLevel = -1;
+  now = 240_000;
+  controller.tick(false, null, true);
+  assert.deepEqual(crossed, [1, -1]);
+  assert.equal(Math.round(controller.getCurrentTime()), 1439);
+});
+
+test('data pipeline defaults to today when inside recommended range and falls back to recommended end when outside', async () => {
+  const osm = buildCompactPublishedOsmData(buildMinimalOsm());
+  const packed = await buildValidatedPackedTrainSchedule(osm, buildMultiDateRawSchedule()) as RawTrainScheduleMap;
+  const baseConfig: RuntimeConfig & { colorScheme: string } = {
+    colorScheme: 'default',
+    showBridgeAndTunnel: true,
+    showNonPassengerRailwayPoints: true,
+    simplifiedLayerEnableZoomLevel: 9,
+    lineWidth: 2,
+    highlightcolors: { line: 'blue', point: { fill: 'white', stroke: 'blue' }, text: { fill: 'black', stroke: 'white' } },
+    pointcolors: { node: 'black', station: { fill: 'blue', stroke: 'white' }, text: { fill: 'black', stroke: 'white' } },
+  };
+
+  const runWithToday = async (today: string) => {
+    let coreValue: CoreRuntime | null = null;
+    let dataLoaderValue: DataSource | null = null;
+    const calendars: TrainScheduleCalendarInfo[] = [];
+    const pipeline = createDataPipelineRuntime({
+      onTrainScheduleChanged: (calendar) => { calendars.push(calendar); },
+      createDataLoader: () => ({
+        loadDataManifest: async () => null,
+        loadOSMData: async () => createCoreFromOsmData(osm),
+        fetchTrainData: async () => structuredClone(packed),
+        releaseTrainDataCache: () => undefined,
+      }),
+      dataLoaderService: {
+        get: () => dataLoaderValue,
+        set: (value) => { dataLoaderValue = value; return value; },
+      },
+      coreService: {
+        get: () => coreValue,
+        set: (value) => { coreValue = value; return value; },
+      },
+      mapService: { get: () => ({ attachCore: () => undefined, refresh: () => undefined }) },
+      layerStateService: { get: () => ({}) },
+      trainLayerService: { get: () => ({ setCore: () => undefined }) },
+      jsonConfig: { value: baseConfig },
+      updateLoadingStatusText: () => undefined,
+      waitForNextPaint: async () => undefined,
+      logElapsed: () => undefined,
+      registerMapEvents: () => undefined,
+      initializeLayerRuntimeState: () => undefined,
+      mountStyleLayers: async () => undefined,
+      prepareInitialColorScheme: async () => undefined,
+      startTrainLayerTicker: () => undefined,
+      getTodayIsoDate: () => today,
+    });
+    await pipeline.initializeDataPipeline();
+    return { core: coreValue!, calendar: calendars.at(-1)! };
+  };
+
+  const inside = await runWithToday('2026-10-15');
+  assert.equal(inside.core.trains?.activeDate, '2026-10-15');
+  assert.equal(inside.calendar.activeDate, '2026-10-15');
+  assert.equal(inside.calendar.defaultDate, '2026-10-15');
+  assert.equal(inside.calendar.dataFetchDate, '2026-10-14');
+
+  const outside = await runWithToday('2026-12-16');
+  assert.equal(outside.core.trains?.activeDate, '2026-10-16');
+  assert.equal(outside.calendar.activeDate, '2026-10-16');
+  assert.equal(outside.calendar.defaultDate, '2026-10-16');
+  assert.equal(outside.calendar.dataFetchDate, '2026-10-14');
 });

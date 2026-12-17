@@ -11,8 +11,21 @@ import type { TemporaryRailgoComparison } from '../../presentation/temporaryRail
 type RefLike<T> = { readonly value: T };
 type ViewModelCommand = void;
 
+interface InfoCardsDateState {
+  activeTrainDate?: RefLike<string | null>;
+  defaultTrainDate?: RefLike<string | null>;
+  showDatePicker?: RefLike<boolean>;
+  datePickerAnchor?: RefLike<'search' | 'layer' | 'train'>;
+  canStepTrainDatePrev?: RefLike<boolean>;
+  canStepTrainDateNext?: RefLike<boolean>;
+  toggleDatePicker?: (anchor?: 'search' | 'layer' | 'train') => void;
+  selectTrainDate?: (date: string) => void | Promise<void>;
+  stepTrainDate?: (deltaDays: number) => void | Promise<void>;
+}
+
 interface UseInfoCardsViewModelParams {
   highlightedTrainComparison?: RefLike<{ trainId: string; comparison: TemporaryRailgoComparison } | null>;
+  dateState?: InfoCardsDateState;
   appShellState: {
     isMobile: RefLike<boolean>;
   };
@@ -125,6 +138,17 @@ export function useInfoCardsViewModel(params: UseInfoCardsViewModelParams) {
     sortedTrainRows: searchActions.sortedTrainRows.value,
     trainArrivalRangeStationIds: searchActions.trainArrivalRangeStationIds.value,
     showTrainArrivalRange: searchActions.showTrainArrivalRange,
+    activeTrainDate: params.dateState?.activeTrainDate?.value ?? null,
+    defaultTrainDate: params.dateState?.defaultTrainDate?.value ?? null,
+    isDatePickerOpen: Boolean(
+      params.dateState?.showDatePicker?.value
+      && params.dateState?.datePickerAnchor?.value === 'search',
+    ),
+    canStepTrainDatePrev: params.dateState?.canStepTrainDatePrev?.value ?? false,
+    canStepTrainDateNext: params.dateState?.canStepTrainDateNext?.value ?? false,
+    toggleDatePicker: params.dateState?.toggleDatePicker ?? (() => undefined),
+    selectTrainDate: params.dateState?.selectTrainDate ?? (() => undefined),
+    stepTrainDate: params.dateState?.stepTrainDate ?? (() => undefined),
   }));
 }
 
