@@ -21,10 +21,16 @@ interface TrainNetworkRule {
   readonly rolloverMaxSpeedKmh: number;
 }
 
-interface TrainNamePrefixRule {
+export interface TrainNamePrefixRule {
   readonly level: string;
   readonly numericAtLeast?: number;
   readonly numericAtLeastLevel?: string;
+}
+
+export interface DatedTrainNamePrefixRules {
+  /** 生效起始开行日期（YYYY-MM-DD，含当天）；缺省表示早于所有分段日期的历史基线规则。 */
+  readonly effectiveFrom?: string;
+  readonly prefixRules: Readonly<Record<string, TrainNamePrefixRule>>;
 }
 
 interface DefaultTrainNetworkRule {
@@ -32,6 +38,8 @@ interface DefaultTrainNetworkRule {
   readonly fallbackPrefix: string;
   readonly defaultLevel: string;
   readonly prefixRules: Readonly<Record<string, TrainNamePrefixRule>>;
+  /** 按开行日期分段生效的前缀规则；未传入日期时使用 prefixRules（最新规则）。 */
+  readonly datedPrefixRules?: readonly DatedTrainNamePrefixRules[];
   readonly highSpeedLevels: readonly string[];
   readonly validationMaxSpeedKmh: {
     readonly highSpeed: number;
@@ -80,18 +88,64 @@ export const CURRENT_RAIL_SYSTEM_PROFILE: RailSystemProfile = freezeData({
       fallbackPrefix: 'O',
       defaultLevel: 'PS',
       prefixRules: {
+        X: { level: 'DC' },
         G: { level: 'DC' },
+        T: { level: 'DC' },
+        K: { level: 'DC' },
+        C: { level: 'DC' },
         S: { level: 'DC' },
-        D: { level: 'DJ', numericAtLeast: 300, numericAtLeastLevel: 'DC' },
-        C: { level: 'DJ', numericAtLeast: 1000, numericAtLeastLevel: 'DC' },
+        D: { level: 'PS' },
         Z: { level: 'PS' },
         N: { level: 'PS' },
         V: { level: 'PS' },
         Y: { level: 'PS' },
-        // 旧时刻表仍使用 T、K 和无字母前缀的车次号。
-        T: { level: 'PS' },
-        K: { level: 'PS' },
       },
+      datedPrefixRules: [
+        {
+          // 2026-11-25 之前：高速 G/D(>=300)/C(>=1000)/S，动集 D(<300)/C(<1000)，普速 Z/T/K/Y 及无前缀。
+          prefixRules: {
+            G: { level: 'DC' },
+            S: { level: 'DC' },
+            D: { level: 'DJ', numericAtLeast: 300, numericAtLeastLevel: 'DC' },
+            C: { level: 'DJ', numericAtLeast: 1000, numericAtLeastLevel: 'DC' },
+            Z: { level: 'PS' },
+            T: { level: 'PS' },
+            K: { level: 'PS' },
+            Y: { level: 'PS' },
+          },
+        },
+        {
+          // 2026-11-25 至 2026-12-27：普速改用 Z/N/V/Y 及无前缀，动集仍为 D(<300)/C(<1000)。
+          effectiveFrom: '2026-11-25',
+          prefixRules: {
+            G: { level: 'DC' },
+            S: { level: 'DC' },
+            D: { level: 'DJ', numericAtLeast: 300, numericAtLeastLevel: 'DC' },
+            C: { level: 'DJ', numericAtLeast: 1000, numericAtLeastLevel: 'DC' },
+            Z: { level: 'PS' },
+            N: { level: 'PS' },
+            V: { level: 'PS' },
+            Y: { level: 'PS' },
+          },
+        },
+        {
+          // 2026-12-28 起：高速 X/G/T/K/C/S，普速 D/Z/N/V/Y 及无前缀（不再单列动集）。
+          effectiveFrom: '2026-12-28',
+          prefixRules: {
+            X: { level: 'DC' },
+            G: { level: 'DC' },
+            T: { level: 'DC' },
+            K: { level: 'DC' },
+            C: { level: 'DC' },
+            S: { level: 'DC' },
+            D: { level: 'PS' },
+            Z: { level: 'PS' },
+            N: { level: 'PS' },
+            V: { level: 'PS' },
+            Y: { level: 'PS' },
+          },
+        },
+      ],
       highSpeedLevels: ['DC'],
       validationMaxSpeedKmh: {
         highSpeed: 350,
@@ -102,6 +156,6 @@ export const CURRENT_RAIL_SYSTEM_PROFILE: RailSystemProfile = freezeData({
         conventional: 200,
       },
     },
-    codePattern: '^[GDCSZNVYTK]?\\d{1,4}(?:/[GDCSZNVYTK]?\\d{1,4})*$',
+    codePattern: '^[XGTKCSDZNVY]?\\d{1,4}(?:/[XGTKCSDZNVY]?\\d{1,4})*$',
   },
 } satisfies RailSystemProfile);

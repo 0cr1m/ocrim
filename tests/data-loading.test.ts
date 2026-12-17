@@ -19,7 +19,7 @@ import { awaitWithSignal } from '../src/platform/cancellation.ts';
 import { createDataPipelineRuntime } from '../src/map/runtime/dataPipelineRuntime.ts';
 import { createDefaultRuntimeConfig } from '../src/map/config/runtimeConfig.ts';
 import { type DataSourceOptions, getDataLoadRecovery, type DataSource } from '../src/data/contracts.ts';
-import { buildLoadingDataDateLines, pickManifestAssetDate, pickMetadataDate } from '../src/data/loadingDates.ts';
+import { buildLoadingDataDateLines, formatLoadingDataDate, pickManifestAssetDate, pickMetadataDate } from '../src/data/loadingDates.ts';
 
 // 浏览器数据传输
 test('data loader returns independent cores when a dataset is reloaded', async () => {
@@ -493,6 +493,27 @@ test('loading date lines prefer the schedule date and retain the pending fallbac
       '车次数据获取日期：读取中',
     ],
   );
+
+  // 存在 dataLastModified 时优先使用数据包 Last-Modified 并格式化为本地 YYYY-MM-DD HH:mm
+  const isoTimestamp = '2026-12-17T14:46:10.000Z';
+  const manifestModified = pickManifestAssetDate({
+    'trains.json': {
+      path: 'trains.hash.json.br',
+      metadata: {
+        dataFetchDate: '2026-12-17',
+        trainScheduleDate: '2026-12-17',
+        dataLastModified: isoTimestamp,
+      },
+    },
+  }, 'trains.json', ['dataLastModified', 'trainScheduleDate', 'dataFetchDate']);
+  assert.equal(manifestModified, isoTimestamp);
+  const formatted = formatLoadingDataDate(isoTimestamp);
+  assert.match(formatted, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(formatLoadingDataDate('2026-12-17'), '2026-12-17');
+  assert.deepEqual(buildLoadingDataDateLines({ osm: '2026-12-17', trains: manifestModified }), [
+    '线路数据获取日期：2026-12-17',
+    `车次数据获取日期：${formatted}`,
+  ]);
 });
 
 // 注入传输和启动依赖

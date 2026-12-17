@@ -65,7 +65,7 @@
             </div>
             <template v-else>
               <div v-for="group in statistics.groups" :key="group.highSpeed" class="statistics-group">
-                <h4>{{ group.highSpeed === 1 ? '高铁/动车' : '普速/动集' }} <span>{{ formatNumber(group.trainCount) }} 趟</span></h4>
+                <h4>{{ group.highSpeed === 1 ? '高速' : '普速' }} <span>{{ formatNumber(group.trainCount) }} 趟</span></h4>
                 <StatisticsRanking :ranking-id="`statistics-${metric.key}-${group.highSpeed}`"
                   :unit="metric.unit" :columns="[
                     { key: 'highest', label: metric.highest, entries: rankingRows(group.rankings[metric.key].highest) },
@@ -148,7 +148,9 @@ function groupRankingColumns(metric: TrainStatisticMetric) {
   }));
 }
 function serviceLabel(code: string): string {
-  return code === 'O' ? '其它' : TRAIN_SERVICE_FILTER_OPTIONS.find(option => option.key === code)?.label || code;
+  if (code === 'O') return '其它';
+  if (code === 'DJ') return '动集';
+  return TRAIN_SERVICE_FILTER_OPTIONS.find(option => option.key === code)?.label || code;
 }
 function open(): void {
   if (!props.trains || dialogRef.value?.open) return;

@@ -4,7 +4,7 @@ import { parseProjectName } from '../lib/pipeline-options.ts';
 import { PROJECTS_DIRECTORY } from '../../config/paths.mts';
 /** 阶段 2：阶段算法保留在本文件，通用 I/O、参数和数据契约共用。 */
 import { CURRENT_RAIL_SYSTEM_PROFILE, classifyTrainService, createStationId, calculateWebMercatorDistanceKm, getNamedRailwayName, isUnnamedRailway } from '../../core/rules.ts';
-import { isValidTrainScheduleEntryKey } from '../../core/codecs.ts';
+import { isValidIsoDate, isValidTrainScheduleEntryKey } from '../../core/codecs.ts';
 
 import FastPriorityQueue from 'fastpriorityqueue';
 
@@ -680,6 +680,25 @@ function addNonPassengerReversalStations(
  * 输出：
  * - 返回值: StationPassengerContext
  */
+function readTrainServiceDate(train: PassengerTrainRecord, fallbackDate?: string): string | undefined {
+  const rawRundays = train.rundays;
+  if (Array.isArray(rawRundays)) {
+    let earliest: string | undefined;
+    for (const token of rawRundays) {
+      if (typeof token !== 'string') continue;
+      const trimmed = token.trim();
+      const isoDate = /^\d{8}$/.test(trimmed)
+        ? `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`
+        : trimmed;
+      if (isValidIsoDate(isoDate) && (earliest === undefined || isoDate < earliest)) {
+        earliest = isoDate;
+      }
+    }
+    if (earliest) return earliest;
+  }
+  return fallbackDate;
+}
+
 export function getStationsWithPassenger(trainSchedule: PassengerTrainScheduleMap, diagnostics: string[] = []): StationPassengerContext {
   const passengerContext = createEmptyStationPassengerContext();
   const stationTrainCountsByMode = {
@@ -687,6 +706,10 @@ export function getStationsWithPassenger(trainSchedule: PassengerTrainScheduleMa
     display_highspeed: {},
     display_local: {},
   };
+  const rawMetadata = (trainSchedule as Record<string, unknown>).metadata;
+  const fallbackServiceDate = isRecord(rawMetadata) && isValidIsoDate(rawMetadata.trainScheduleDate)
+    ? rawMetadata.trainScheduleDate
+    : undefined;
   let trainRecordCount = 0;
   const countedStationsByTrainId = new Map<string, Set<string>>();
 
@@ -696,7 +719,8 @@ export function getStationsWithPassenger(trainSchedule: PassengerTrainScheduleMa
       throw new Error(`车次字典 key 与 id 不一致: ${trainId}`);
     }
     trainRecordCount += 1;
-    const service = classifyTrainService(train.name, train, CURRENT_RAIL_SYSTEM_PROFILE);
+    const serviceDate = readTrainServiceDate(train, fallbackServiceDate);
+    const service = classifyTrainService(train.name, train, CURRENT_RAIL_SYSTEM_PROFILE, serviceDate);
     const displayField = service.highSpeed === 1 ? 'display_highspeed' : 'display_local';
     const previouslyCountedStations = countedStationsByTrainId.get(train.id);
     const currentVariantStations = new Set<string>();

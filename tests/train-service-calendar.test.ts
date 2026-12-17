@@ -1603,3 +1603,161 @@ test('data pipeline defaults to today when inside recommended range and falls ba
   assert.equal(outside.calendar.defaultDate, '2026-10-16');
   assert.equal(outside.calendar.dataFetchDate, '2026-10-14');
 });
+
+test('multi-date schedules reclassify CR prefixes across 2026-11-25 and 2026-12-28 in core, preprocess and train density', async () => {
+  const osm = buildCompactPublishedOsmData(buildMinimalOsm());
+  const raw: Record<string, unknown> = {
+    metadata: { trainScheduleDate: '2026-12-17' },
+    // 跨三阶段运行：11-24/12-27 属于高速 DC，12-28 起属于普速 PS
+    'CR:D500': {
+      id: 'CR:D500',
+      name: 'D500',
+      network: 'CR',
+      type: 'CRH2A',
+      rundays: ['20261124', '20261227', '20261228'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '08:00', leave: '08:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '08:10', leave: '08:10', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    // 11-24 普速 K，12-28 高速 K 变体
+    'CR:K9': {
+      id: 'CR:K9',
+      name: 'K9',
+      network: 'CR',
+      type: '25G',
+      rundays: ['20261124'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '09:00', leave: '09:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '09:15', leave: '09:15', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    'CR:K9#2': {
+      id: 'CR:K9',
+      name: 'K9',
+      network: 'CR',
+      type: 'CRH3A',
+      rundays: ['20261228'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '09:05', leave: '09:05', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '09:15', leave: '09:15', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    // 12-27 动集 C(<1000)，12-28 起高速 C 变体
+    'CR:C109': {
+      id: 'CR:C109',
+      name: 'C109',
+      network: 'CR',
+      type: 'CR200J',
+      rundays: ['20261227'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '10:00', leave: '10:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '10:15', leave: '10:15', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    'CR:C109#2': {
+      id: 'CR:C109',
+      name: 'C109',
+      network: 'CR',
+      type: 'CRH6A',
+      rundays: ['20261228'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '10:05', leave: '10:05', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '10:13', leave: '10:13', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    // 12-28 起高速 X、T
+    'CR:X1': {
+      id: 'CR:X1',
+      name: 'X1',
+      network: 'CR',
+      type: 'CR450',
+      rundays: ['20261228'],
+      stops: [
+        { station: '甲站', stationId: 'CR:甲站', arrive: '11:00', leave: '11:00', cityName: '甲市' },
+        { station: '乙站', stationId: 'CR:乙站', arrive: '11:05', leave: '11:05', cityName: '乙市' },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [10] },
+    },
+    'CR:T103': {
+      id: 'CR:T103',
+      name: 'T103',
+      network: 'CR',
+      type: 'CRH380CL',
+      rundays: ['20261228'],
+      stops: [
+        { station: '乙站', stationId: 'CR:乙站', arrive: '12:00', leave: '12:00', cityName: '乙市' },
+        { station: '甲站', stationId: 'CR:甲站', arrive: '12:08', leave: '12:08', cityName: '甲市' },
+      ],
+      route: { paths: [[[1, 2], [0, 1], [0, 2]]], dists: [10] },
+    },
+  };
+
+  // 预处理阶段 2 按各车次首日开行日期统计高速/普速停靠次数
+  const passengerContext = getStationsWithPassenger(raw as Parameters<typeof getStationsWithPassenger>[0]);
+  assert.equal(passengerContext.stationTrainCountsByMode.display_highspeed['CR:甲站'], 3, 'D500 + X1 + T103 count as highspeed');
+  assert.equal(passengerContext.stationTrainCountsByMode.display_local['CR:甲站'], 2, 'K9 (11-24) + C109 (12-27) first variants count as local');
+
+  // 预处理阶段 4 分层加载原始 rundays（无 serviceCalendar）时也按各自开行日期分类
+  const routingLayers = splitScheduleIntoRoutingLayers(
+    Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'metadata')) as Parameters<typeof splitScheduleIntoRoutingLayers>[0],
+  );
+  const routingCore = createCoreFromOsmData(osm);
+  await replaceTrainsAsync(routingCore, routingLayers[0]!.trainsData as RawTrainScheduleMap);
+  assert.equal(getTrainByReference(routingCore, 'CR:K9')?.highSpeed, 0);
+  assert.equal(getTrainByReference(routingCore, 'CR:C109')?.highSpeed, 0);
+  assert.equal(getTrainByReference(routingCore, 'CR:T103')?.highSpeed, 1);
+  assert.equal(getTrainByReference(routingCore, 'CR:X1')?.highSpeed, 1);
+  await replaceTrainsAsync(routingCore, routingLayers[1]!.trainsData as RawTrainScheduleMap);
+  assert.equal(getTrainByReference(routingCore, 'CR:K9')?.highSpeed, 1);
+  assert.equal(getTrainByReference(routingCore, 'CR:C109')?.highSpeed, 1);
+
+  // 发布多日时刻表并在内存中跨阶段瞬切日期
+  const packed = await buildValidatedPackedTrainSchedule(osm, raw);
+  const core = createCoreFromOsmData(osm);
+  await replaceTrainsAsync(core, packed as RawTrainScheduleMap, { date: '2026-11-24' });
+  assert.deepEqual(getTrainByReference(core, 'CR:D500')?.filterKeys, ['CR', 'D', 'DC']);
+  assert.equal(getTrainByReference(core, 'CR:D500')?.highSpeed, 1);
+  assert.deepEqual(getTrainByReference(core, 'CR:K9')?.filterKeys, ['CR', 'K', 'PS']);
+  assert.equal(getTrainByReference(core, 'CR:K9')?.highSpeed, 0);
+
+  await replaceTrainsAsync(core, undefined, { date: '2026-12-27' });
+  assert.deepEqual(getTrainByReference(core, 'CR:D500')?.filterKeys, ['CR', 'D', 'DC']);
+  assert.equal(getTrainByReference(core, 'CR:D500')?.highSpeed, 1);
+  assert.deepEqual(getTrainByReference(core, 'CR:C109')?.filterKeys, ['CR', 'C', 'DJ']);
+  assert.equal(getTrainByReference(core, 'CR:C109')?.highSpeed, 0);
+
+  await replaceTrainsAsync(core, undefined, { date: '2026-12-28' });
+  const d500Post = getTrainByReference(core, 'CR:D500');
+  assert.deepEqual(d500Post?.filterKeys, ['CR', 'D', 'PS']);
+  assert.equal(Object.isFrozen(d500Post?.filterKeys), true);
+  assert.equal(d500Post?.highSpeed, 0);
+  assert.equal(d500Post?.level, 'PS');
+  assert.equal(getTrainByReference(core, 'CR:K9')?.highSpeed, 1);
+  assert.equal(getTrainByReference(core, 'CR:C109')?.highSpeed, 1);
+  assert.equal(getTrainByReference(core, 'CR:X1')?.highSpeed, 1);
+  assert.equal(getTrainByReference(core, 'CR:T103')?.highSpeed, 1);
+
+  // 车次密度图层使用规范化后的按日 highSpeed（12-28 当日 D500 归入普速，其余 4 趟归入高速）
+  const way = core.rail.waysMap.get(0)!;
+  const highSpeedScheme = createColorScheme('traincount_highspeed');
+  const localScheme = createColorScheme('traincount_local');
+  await highSpeedScheme.init({ waysMap: core.rail.waysMap, loadTrainData: async () => core.trains!.trainsMap });
+  await localScheme.init({ waysMap: core.rail.waysMap, loadTrainData: async () => core.trains!.trainsMap });
+  assert.notEqual(highSpeedScheme.getLineType(way), null);
+  assert.notEqual(localScheme.getLineType(way), null);
+  const stats = (highSpeedScheme as unknown as {
+    sharedTrainCountStats: {
+      highspeed: { forward: Uint16Array; backward: Uint16Array };
+      local: { forward: Uint16Array; backward: Uint16Array };
+    };
+  }).sharedTrainCountStats;
+  assert.equal(stats.highspeed.forward[0], 3, 'K9 + C109 + X1 forward highspeed on 2026-12-28');
+  assert.equal(stats.highspeed.backward[0], 1, 'T103 backward highspeed on 2026-12-28');
+  assert.equal(stats.local.forward[0], 1, 'D500 reclassified to local on 2026-12-28');
+});

@@ -192,7 +192,8 @@ export function attachStationIdsToSchedule(trainSchedule: UnknownRecord): Unknow
  */
 export function withTrainScheduleMetadata<T extends UnknownRecord>(
   trainSchedule: T,
-  trainScheduleDate?: string
+  trainScheduleDate?: string,
+  dataLastModified?: string,
 ): T & { metadata: Record<string, unknown> } {
   const sourceRecord: UnknownRecord = trainSchedule;
   const metadata: UnknownRecord = sourceRecord.metadata
@@ -202,6 +203,10 @@ export function withTrainScheduleMetadata<T extends UnknownRecord>(
     : {};
   const effectiveDate = trainScheduleDate
     ?? (typeof metadata.trainScheduleDate === 'string' ? metadata.trainScheduleDate : getTodayDateStr());
+  const effectiveLastModified = dataLastModified?.trim()
+    || (typeof metadata.dataLastModified === 'string' && metadata.dataLastModified.trim()
+      ? metadata.dataLastModified.trim()
+      : undefined);
 
   return {
     ...trainSchedule,
@@ -209,46 +214,67 @@ export function withTrainScheduleMetadata<T extends UnknownRecord>(
       ...metadata,
       dataFetchDate: effectiveDate,
       trainScheduleDate: effectiveDate,
+      ...(effectiveLastModified ? { dataLastModified: effectiveLastModified } : {}),
     },
   };
 }
 
 /**
- * 功能：读取项目最近选用的车次日期，兼容旧版 trains-0 元数据。
+ * 功能：读取项目最近选用的车次日期及数据包更新时间，兼容旧版 trains-0 元数据。
  * 输入：明确的项目目录。
- * 输出：既有车次日期；未记录时为 undefined。
+ * 输出：既有车次日期与可选 dataLastModified；未记录时对应字段为 undefined。
  * 边界与异常：日期记录结构错误时抛错。
  * 副作用：读取项目文件。
  */
-function readStoredTrainDate(directory: string): string | undefined {
+function readStoredTrainMetadata(directory: string): { trainScheduleDate?: string; dataLastModified?: string } {
   const datePath = path.join(directory, 'train-date.json');
   const stored = fs.existsSync(datePath) ? readJSON(datePath) : null;
   if (stored !== null && (!isUnknownRecord(stored) || typeof stored.trainScheduleDate !== 'string')) {
     throw new Error(`${datePath} must contain trainScheduleDate.`);
   }
-  if (isUnknownRecord(stored)) return String(stored.trainScheduleDate);
+  if (isUnknownRecord(stored)) {
+    const storedLastModified = typeof stored.dataLastModified === 'string' && stored.dataLastModified.trim()
+      ? stored.dataLastModified.trim()
+      : undefined;
+    return {
+      trainScheduleDate: String(stored.trainScheduleDate),
+      ...(storedLastModified ? { dataLastModified: storedLastModified } : {}),
+    };
+  }
   const mergedPath = path.join(directory, 'trains-0.json');
-  if (!fs.existsSync(mergedPath)) return undefined;
+  if (!fs.existsSync(mergedPath)) return {};
   const merged = readJSON(mergedPath);
-  return isUnknownRecord(merged) && isUnknownRecord(merged.metadata)
-    && typeof merged.metadata.trainScheduleDate === 'string'
+  if (!isUnknownRecord(merged) || !isUnknownRecord(merged.metadata)) return {};
+  const mergedDate = typeof merged.metadata.trainScheduleDate === 'string'
     ? merged.metadata.trainScheduleDate : undefined;
+  const mergedLastModified = typeof merged.metadata.dataLastModified === 'string' && merged.metadata.dataLastModified.trim()
+    ? merged.metadata.dataLastModified.trim() : undefined;
+  return {
+    ...(mergedDate ? { trainScheduleDate: mergedDate } : {}),
+    ...(mergedLastModified ? { dataLastModified: mergedLastModified } : {}),
+  };
 }
 
 /**
  * 功能：为 CR 来源补充 CR 城市资料，再合并 CR/TR 时刻表并记录最近选用的车次日期。
- * 输入：明确的项目目录与可选车次日期。
+ * 输入：明确的项目目录、可选车次日期与可选上游数据包 Last-Modified。
  * 输出：无。
  * 边界与异常：同名 TR/THSR 停站保留自己的 cityName，缺失时不借用 CR 资料。
  * 缺少任一来源时仅记录日期；显式日期可覆盖旧日期，来源结构错误时抛错。
  * 副作用：读取来源文件，写出 train-date.json 和 trains-0.json。
  */
-export function mergeSchedule(directory: string, trainScheduleDate?: string): void {
+export function mergeSchedule(directory: string, trainScheduleDate?: string, dataLastModified?: string): void {
   const datePath = path.join(directory, 'train-date.json');
-  const effectiveDate = trainScheduleDate ?? readStoredTrainDate(directory) ?? getTodayDateStr();
+  const stored = readStoredTrainMetadata(directory);
+  const effectiveDate = trainScheduleDate ?? stored.trainScheduleDate ?? getTodayDateStr();
+  const effectiveLastModified = dataLastModified?.trim() || stored.dataLastModified;
+  const storedDatePayload = {
+    trainScheduleDate: effectiveDate,
+    ...(effectiveLastModified ? { dataLastModified: effectiveLastModified } : {}),
+  };
   const crPath = path.join(directory, 'train_schedule_CR.json');
   if (!fs.existsSync(crPath)) {
-    writeJSON(datePath, { trainScheduleDate: effectiveDate });
+    writeJSON(datePath, storedDatePayload);
     return;
   }
   const cr = readJSON(crPath);
@@ -258,7 +284,7 @@ export function mergeSchedule(directory: string, trainScheduleDate?: string): vo
 
   const trPath = path.join(directory, 'train_schedule_TR.json');
   if (!fs.existsSync(trPath)) {
-    writeJSON(datePath, { trainScheduleDate: effectiveDate });
+    writeJSON(datePath, storedDatePayload);
     return;
   }
   const tr = readJSON(trPath);
@@ -275,11 +301,11 @@ export function mergeSchedule(directory: string, trainScheduleDate?: string): vo
   const trainSchedule = { ...crWithCityNames, ...trWithIdentity };
   const existingPath = path.join(directory, 'trains-0.json');
   const outputSchedule = withTrainScheduleMetadata(
-    attachStationIdsToSchedule(trainSchedule), effectiveDate,
+    attachStationIdsToSchedule(trainSchedule), effectiveDate, effectiveLastModified,
   );
 
   writeJSON(existingPath, outputSchedule);
-  writeJSON(datePath, { trainScheduleDate: effectiveDate });
+  writeJSON(datePath, storedDatePayload);
 
   console.log(`CR ${Object.keys(cr).length}   TR ${Object.keys(tr).length}`);
   if (loadedPaths.length) {

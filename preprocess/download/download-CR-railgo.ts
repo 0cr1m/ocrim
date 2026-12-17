@@ -195,7 +195,7 @@ export async function runDownloadCRRailgo(options: RailgoDownloadOptions): Promi
     writeDownloadJsonAtomic(path.join(directory, 'railgo', `${trainDate}.json`), { metadata, trains: schedule }, true);
     writeDownloadJsonAtomic(path.join(directory, 'station_info.json'), stations, true);
     writeDownloadJsonAtomic(path.join(directory, 'train_schedule_CR.json'), schedule, true);
-    mergeSchedule(directory, trainDate);
+    mergeSchedule(directory, trainDate, source.metadata.lastModified ?? source.metadata.databaseDate);
     console.log(`RailGo：${trainDate} 共 ${metadata.selectedTrainCount} 个车次，跳过 ${metadata.skippedTrains.length} 个停站不足的车次。`);
     console.log(`来源、跳过车次与缺少资料的停站见 railgo/${trainDate}.json。`);
   } finally { source.cleanup(); }

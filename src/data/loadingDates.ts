@@ -53,6 +53,26 @@ export function pickManifestAssetDate(
   return pickDateFromMetadata(readMetadata(entry), keys);
 }
 
+function padTwoDigits(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/**
+ * 功能：将数据包日期或 Last-Modified 时间戳格式化为前端展示文本。
+ * 说明：纯日期（YYYY-MM-DD）原样返回；含时刻的 ISO / HTTP 时间戳按本地时区格式化为 `YYYY-MM-DD HH:mm`。
+ * 副作用：无。
+ */
+export function formatLoadingDataDate(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isFinite(timestamp)) return trimmed;
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${padTwoDigits(date.getMonth() + 1)}-${padTwoDigits(date.getDate())} `
+    + `${padTwoDigits(date.getHours())}:${padTwoDigits(date.getMinutes())}`;
+}
+
 /**
  * 功能：生成 loading 遮罩展示的数据日期行。
  * 副作用：无。
@@ -63,9 +83,8 @@ export function buildLoadingDataDateLines(
 ): string[] {
   const pendingText = options.pendingText || '读取中';
   return LOADING_DATA_DATE_ROWS.map(({ key, label }) => {
-    const date = typeof dateByKey?.[key] === 'string' && dateByKey[key].trim()
-      ? dateByKey[key].trim()
-      : pendingText;
+    const rawDate = typeof dateByKey?.[key] === 'string' ? dateByKey[key] : '';
+    const date = formatLoadingDataDate(rawDate) || pendingText;
     return `${label}：${date}`;
   });
 }

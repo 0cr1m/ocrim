@@ -1290,6 +1290,12 @@ test('train highlights show reference metrics and rebuild them after detail chan
     const before = await metrics();
     if (train.hasReference) assert.match(String(before), /平均偏差.*P95.*最大偏差/s);
     else assert.equal(before, null);
+    assert.ok(await page.$('.train-mini-calendar'), '默认应显示轻量开行日期区块');
+    await page.click('button[aria-label="隐藏开行日期"]');
+    assert.equal(await page.$('.train-mini-calendar'), null, '点击隐藏后应整体隐藏开行日期区块');
+    assert.equal(await page.$('.train-other-timetables'), null, '点击隐藏后应一并隐藏其他开行日期时刻表');
+    await page.click('button[aria-label="显示开行日期"]');
+    assert.ok(await page.$('.train-mini-calendar'), '点击显示后应恢复开行日期区块');
     await page.click('.three-toggle button:first-child');
     assert.equal(await metrics(), before);
     await page.click('.train-heading-top .train-highlight-trigger');

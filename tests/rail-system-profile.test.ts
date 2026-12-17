@@ -4,29 +4,67 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  createTrainServiceFilterPreset, getTrainServiceFilterGroups, TRAIN_SERVICE_FILTER_GROUPS, TRAIN_SERVICE_FILTER_OPTIONS,
+  createTrainServiceFilterPreset, getTrainServiceFilterGroups, getTrainServiceLabel,
+  TRAIN_SERVICE_FILTER_GROUPS, TRAIN_SERVICE_FILTER_OPTIONS,
 } from '../src/presentation/trainService.ts';
 
 import { getStationDisplayName, resolveStationQueryGroups } from '../src/presentation/stationQuery.ts';
 
-test('train service catalog preserves the current system classification boundaries', () => {
+test('train service catalog defaults to >=2026-12-28 rules and stays compatible with earlier dates', () => {
+  // 默认（未传日期）按 2026-12-28 起最新规则：高速 X/G/T/K/C/S，普速 D/Z/N/V/Y 及无前缀，无 DJ。
+  assert.deepEqual(classifyTrainService('X1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
+    network: 'CR',
+    highSpeed: 1,
+    level: 'DC',
+    prefix: 'X',
+    filterKeys: ['CR', 'X', 'DC'],
+    validationMaxSpeedKmh: 350,
+    rolloverMaxSpeedKmh: 400,
+  });
+  assert.deepEqual(classifyTrainService('T103', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
+    network: 'CR',
+    highSpeed: 1,
+    level: 'DC',
+    prefix: 'T',
+    filterKeys: ['CR', 'T', 'DC'],
+    validationMaxSpeedKmh: 350,
+    rolloverMaxSpeedKmh: 400,
+  });
+  assert.deepEqual(classifyTrainService('K1046', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
+    network: 'CR',
+    highSpeed: 1,
+    level: 'DC',
+    prefix: 'K',
+    filterKeys: ['CR', 'K', 'DC'],
+    validationMaxSpeedKmh: 350,
+    rolloverMaxSpeedKmh: 400,
+  });
+  assert.deepEqual(classifyTrainService('C109', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
+    network: 'CR',
+    highSpeed: 1,
+    level: 'DC',
+    prefix: 'C',
+    filterKeys: ['CR', 'C', 'DC'],
+    validationMaxSpeedKmh: 350,
+    rolloverMaxSpeedKmh: 400,
+  });
   assert.deepEqual(classifyTrainService('D299', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
     network: 'CR',
     highSpeed: 0,
-    level: 'DJ',
+    level: 'PS',
     prefix: 'D',
-    filterKeys: ['CR', 'D', 'DJ'],
+    filterKeys: ['CR', 'D', 'PS'],
     validationMaxSpeedKmh: 160,
     rolloverMaxSpeedKmh: 200,
   });
   assert.deepEqual(classifyTrainService('D300', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), {
     network: 'CR',
-    highSpeed: 1,
-    level: 'DC',
+    highSpeed: 0,
+    level: 'PS',
     prefix: 'D',
-    filterKeys: ['CR', 'D', 'DC'],
-    validationMaxSpeedKmh: 350,
-    rolloverMaxSpeedKmh: 400,
+    filterKeys: ['CR', 'D', 'PS'],
+    validationMaxSpeedKmh: 160,
+    rolloverMaxSpeedKmh: 200,
   });
   assert.deepEqual(classifyTrainService('1', { network: 'TR', type: '普悠瑪自強號' }, CURRENT_RAIL_SYSTEM_PROFILE), {
     network: 'TR',
@@ -44,6 +82,65 @@ test('train service catalog preserves the current system classification boundari
     validationMaxSpeedKmh: 300,
     rolloverMaxSpeedKmh: 400,
   });
+
+  // 阶段 1（< 2026-11-25）：高速 G/D(>=300)/C(>=1000)/S，动集 D(<300)/C(<1000)，普速 Z/T/K/Y 及无前缀。
+  for (const date of ['2026-11-24', '20250601']) {
+    assert.deepEqual(classifyTrainService('D299', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date), {
+      network: 'CR', highSpeed: 0, level: 'DJ', prefix: 'D', filterKeys: ['CR', 'D', 'DJ'],
+      validationMaxSpeedKmh: 160, rolloverMaxSpeedKmh: 200,
+    });
+    assert.equal(classifyTrainService('D300', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    assert.equal(classifyTrainService('C999', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DJ');
+    assert.equal(classifyTrainService('C1000', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    for (const code of ['Z1', 'T1', 'K7105', 'Y711']) {
+      const result = classifyTrainService(code, { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date);
+      assert.equal(result.highSpeed, 0);
+      assert.equal(result.level, 'PS');
+      assert.equal(result.prefix, code[0]);
+    }
+    assert.equal(classifyTrainService('5801', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).prefix, 'O');
+  }
+
+  // 阶段 2（2026-11-25 至 2026-12-27）：普速切换为 Z/N/V/Y 及无前缀，动集仍保留 D(<300)/C(<1000)。
+  for (const date of ['2026-11-25', '2026-12-24', '2026-12-27', '20261217']) {
+    assert.equal(classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    assert.equal(classifyTrainService('S101', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    assert.equal(classifyTrainService('D299', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DJ');
+    assert.equal(classifyTrainService('D300', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    assert.equal(classifyTrainService('C999', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DJ');
+    assert.equal(classifyTrainService('C1000', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).level, 'DC');
+    for (const code of ['Z392', 'N48', 'V3089', 'Y711']) {
+      const result = classifyTrainService(code, { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date);
+      assert.equal(result.highSpeed, 0);
+      assert.equal(result.level, 'PS');
+      assert.equal(result.prefix, code[0]);
+    }
+    assert.equal(classifyTrainService('5801', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date).prefix, 'O');
+  }
+
+  // 阶段 3（>= 2026-12-28）：高速 X/G/T/K/C/S，普速 D/Z/N/V/Y 及无前缀。
+  for (const date of ['2026-12-28', '20261228', '2027-01-15']) {
+    for (const code of ['X1', 'G1', 'T103', 'K1046', 'C109', 'C1200', 'S101']) {
+      const result = classifyTrainService(code, { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date);
+      assert.equal(result.highSpeed, 1, `${code}@${date}`);
+      assert.equal(result.level, 'DC', `${code}@${date}`);
+      assert.equal(result.prefix, code[0], `${code}@${date}`);
+    }
+    for (const code of ['D299', 'D300', 'Z392', 'N48', 'V3089', 'Y711']) {
+      const result = classifyTrainService(code, { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date);
+      assert.equal(result.highSpeed, 0, `${code}@${date}`);
+      assert.equal(result.level, 'PS', `${code}@${date}`);
+      assert.equal(result.prefix, code[0], `${code}@${date}`);
+    }
+    const unprefixed = classifyTrainService('5801', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, date);
+    assert.equal(unprefixed.highSpeed, 0);
+    assert.equal(unprefixed.level, 'PS');
+    assert.equal(unprefixed.prefix, 'O');
+  }
+
+  assert.throws(() => classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, '2026-02-30'), RangeError);
+  assert.throws(() => classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, 'invalid'), RangeError);
+  assert.throws(() => classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, ''), RangeError);
 });
 
 test('generic train filtering consumes normalized filter keys without network branches', () => {
@@ -54,31 +151,46 @@ test('generic train filtering consumes normalized filter keys without network br
 
   assert.equal(matchesTrainServiceFilter(classifyTrainService('D300', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), filter), false);
   assert.equal(matchesTrainServiceFilter(classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE), filter), true);
+  assert.equal(isValidTrainServiceName('X101/X102', CURRENT_RAIL_SYSTEM_PROFILE), true);
+  assert.equal(isValidTrainReference('CR:X1@2026-12-25', CURRENT_RAIL_SYSTEM_PROFILE), true);
   assert.equal(isValidTrainServiceName('0203', CURRENT_RAIL_SYSTEM_PROFILE), true);
   assert.equal(isValidTrainReference('THSR:0203', CURRENT_RAIL_SYSTEM_PROFILE), true);
   assert.equal(isValidTrainReference('THSR-0203', CURRENT_RAIL_SYSTEM_PROFILE), false);
   assert.equal(isValidTrainReference('THSR:12345', CURRENT_RAIL_SYSTEM_PROFILE), false);
 });
 
-test('current CR conventional train prefixes classify, validate and filter independently', () => {
-  const codes = ['Z392', 'N48', 'V3089', 'Y711'];
+test('current >=2026-12-25 CR prefixes classify, validate and filter in two-tier UI layout', () => {
+  const highSpeedCodes = ['X1', 'G1', 'T103', 'K1046', 'C109', 'S101'];
+  const conventionalCodes = ['D321', 'Z392', 'N48', 'V3089', 'Y711'];
+  const allCodes = [...highSpeedCodes, ...conventionalCodes];
   const profile = CURRENT_RAIL_SYSTEM_PROFILE;
   const filter = createTrainServiceFilterPreset(true);
-  const services = codes.map(name => classifyTrainService(name, { network: 'CR' }, profile));
-  assert.deepEqual(getTrainServiceFilterGroups(services)[0]!.rows[0]!.keys, ['G', 'D', 'C', 'S', 'Z', 'N', 'V', 'Y']);
-  assert.equal(getTrainServiceFilterGroups(services)[0]!.rows.length, 2);
+  const services = allCodes.map(name => classifyTrainService(name, { network: 'CR' }, profile));
+
+  const crGroup = getTrainServiceFilterGroups(services)[0]!;
+  assert.equal(crGroup.rows.length, 3);
+  assert.deepEqual(crGroup.rows[0]!.keys, ['X', 'G', 'T', 'K', 'C', 'S']);
+  assert.deepEqual(crGroup.rows[1]!.keys, ['D', 'Z', 'N', 'V', 'Y']);
+  assert.deepEqual(crGroup.rows[2]!.keys, ['DC', 'PS']);
+  assert.equal('DJ' in filter, false);
+  assert.equal(filter.DC?.label, '高速');
+  assert.equal(filter.PS?.label, '普速');
+  assert.equal(getTrainServiceLabel({ level: 'DC' }), '高速');
+  assert.equal(getTrainServiceLabel({ level: 'PS' }), '普速');
+  assert.equal(getTrainServiceLabel({ level: 'DJ' }), '动集');
 
   for (const [index, service] of services.entries()) {
-    const name = codes[index]!;
+    const name = allCodes[index]!;
     const prefix = name[0]!;
+    const isHighSpeed = highSpeedCodes.includes(name);
     assert.deepEqual(service, {
       network: 'CR',
-      highSpeed: 0,
-      level: 'PS',
+      highSpeed: isHighSpeed ? 1 : 0,
+      level: isHighSpeed ? 'DC' : 'PS',
       prefix,
-      filterKeys: ['CR', prefix, 'PS'],
-      validationMaxSpeedKmh: 160,
-      rolloverMaxSpeedKmh: 200,
+      filterKeys: ['CR', prefix, isHighSpeed ? 'DC' : 'PS'],
+      validationMaxSpeedKmh: isHighSpeed ? 350 : 160,
+      rolloverMaxSpeedKmh: isHighSpeed ? 400 : 200,
     });
     assert.equal(isValidTrainServiceName(name, profile), true);
     assert.equal(isValidTrainReference(`CR:${name}`, profile), true);
@@ -89,17 +201,19 @@ test('current CR conventional train prefixes classify, validate and filter indep
   }
 });
 
-test('historical CR prefixes remain searchable and appear when the loaded timetable uses them', () => {
-  const codes = ['T1', 'K7105', '5801'];
+test('unprefixed CR trains remain searchable and append the "-" button only when present', () => {
   const profile = CURRENT_RAIL_SYSTEM_PROFILE;
-  const services = codes.map(name => classifyTrainService(name, { network: 'CR' }, profile));
-  assert.ok(codes.every(name => isValidTrainReference(`CR:${name}`, profile)));
-  assert.deepEqual(services.map(train => [train.prefix, train.level]), [['T', 'PS'], ['K', 'PS'], ['O', 'PS']]);
+  const unprefixed = classifyTrainService('5801', { network: 'CR' }, profile);
+  assert.equal(isValidTrainReference('CR:5801', profile), true);
+  assert.deepEqual([unprefixed.prefix, unprefixed.level, unprefixed.highSpeed], ['O', 'PS', 0]);
   assert.deepEqual(
-    getTrainServiceFilterGroups([services[1]!])[0]!.rows[1]!.keys,
-    ['K'],
+    getTrainServiceFilterGroups([unprefixed])[0]!.rows[1]!.keys,
+    ['D', 'Z', 'N', 'V', 'Y', 'O'],
   );
-  assert.deepEqual(getTrainServiceFilterGroups(services)[0]!.rows[1]!.keys, ['T', 'K', 'O']);
+  assert.deepEqual(
+    getTrainServiceFilterGroups([classifyTrainService('G1', { network: 'CR' }, profile)])[0]!.rows[1]!.keys,
+    ['D', 'Z', 'N', 'V', 'Y'],
+  );
 });
 
 test('a new operator can be classified by network identity only', () => {

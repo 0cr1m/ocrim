@@ -31,15 +31,15 @@
           @click="setRouteCalcLevel('DC')"
           type="button"
         >
-          高铁/动车
+          高速
         </button>
         <button
           class="route-tab-btn"
-          :class="{ active: routeCalcLevel === 'DJ' }"
-          @click="setRouteCalcLevel('DJ')"
+          :class="{ active: routeCalcLevel === 'PS' }"
+          @click="setRouteCalcLevel('PS')"
           type="button"
         >
-          动集/普速
+          普速
         </button>
       </div>
     </div>

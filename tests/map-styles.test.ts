@@ -167,9 +167,9 @@ test('every colorscheme supports all, high-speed and local train scopes', async 
       stops: [],
       route: { paths: [[[0, 0]]], dists: [] },
     }],
-    ['K1', {
-      id: 'CR:K1',
-      name: 'K1',
+    ['Z1', {
+      id: 'CR:Z1',
+      name: 'Z1',
       network: 'CR',
       stops: [],
       route: { paths: [[[1, 0]]], dists: [] },
@@ -238,7 +238,7 @@ test('dictionary, packed and tuple raw schedules match normalized train density 
   const packedSchedules: RawTrainScheduleMap = { metadata: { routePathEncoding: TRAIN_ROUTE_PATH_ENCODING } };
   for (let index = 0; index < 23; index += 1) {
     const highSpeed = index < 12;
-    const name = `${highSpeed ? 'G' : 'K'}${index + 1}`;
+    const name = `${highSpeed ? 'G' : 'Z'}${index + 1}`;
     const id = `CR:${name}`;
     const direction = highSpeed ? 0 : 1;
     // 多个路径中的重复线路只算一次；kind 2/3 即使与线路 ID 重合也不计入密度。

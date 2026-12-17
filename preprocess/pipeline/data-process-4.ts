@@ -243,7 +243,11 @@ function isTrainScheduleMap(value: unknown): boolean {
  * 输出：
  * - 返回值: TrainScheduleMap
  */
-function readTrainScheduleMap(filePath: string): { trains: TrainScheduleMap; trainScheduleDate?: string } {
+function readTrainScheduleMap(filePath: string): {
+  trains: TrainScheduleMap;
+  trainScheduleDate?: string;
+  dataLastModified?: string;
+} {
   const data = readJSON(filePath);
   if (!isTrainScheduleMap(data) || !isRecord(data)) {
     throw new Error(`${filePath} must contain a valid train schedule object.`);
@@ -261,9 +265,13 @@ function readTrainScheduleMap(filePath: string): { trains: TrainScheduleMap; tra
     trainSchedule[trainId] = train;
   }
   const metadata = isRecord(data.metadata) ? data.metadata : {};
+  const dataLastModified = typeof metadata.dataLastModified === 'string' && metadata.dataLastModified.trim()
+    ? metadata.dataLastModified.trim()
+    : undefined;
   return {
     trains: trainSchedule,
     ...(typeof metadata.trainScheduleDate === 'string' ? { trainScheduleDate: metadata.trainScheduleDate } : {}),
+    ...(dataLastModified ? { dataLastModified } : {}),
   };
 }
 
@@ -734,7 +742,7 @@ export function splitScheduleIntoRoutingLayers(trainsData: TrainScheduleMap): Sc
  */
 async function runDataProcess4(projectName: string): Promise<void> {
   console.log('\n\n>>> data-process-4.ts');
-  const { trains: trainsData, trainScheduleDate } = readTrainScheduleMap(`${PROJECTS_DIRECTORY}/${projectName}/trains-0.json`);
+  const { trains: trainsData, trainScheduleDate, dataLastModified } = readTrainScheduleMap(`${PROJECTS_DIRECTORY}/${projectName}/trains-0.json`);
   const core = await loadCoreFromDownloads(projectName, {
     osmFile: 'data-process-4.json',
     withTrains: false,
@@ -749,7 +757,10 @@ async function runDataProcess4(projectName: string): Promise<void> {
     if (layers.length > 1) {
       console.log(`开始寻路分层 ${layerIndex + 1}/${layers.length}（${Object.keys(layer.trainsData).length} 个车次方案）...`);
     }
-    await replaceTrainsAsync(core, layer.trainsData);
+    const layerSchedule = trainScheduleDate
+      ? withTrainScheduleMetadata(layer.trainsData, trainScheduleDate)
+      : layer.trainsData;
+    await replaceTrainsAsync(core, layerSchedule);
 
     const { taskQueue, failed } = buildTaskQueue(core);
     const runtimeRef = {
@@ -779,7 +790,7 @@ async function runDataProcess4(projectName: string): Promise<void> {
     for (const [trainId, reason] of failedTrains) console.warn(`  - ${trainId}: ${reason}`);
   }
   const routedTrains = buildRoutedTrainSchedule(trainsData, allResults);
-  const outputData = withTrainScheduleMetadata(routedTrains, trainScheduleDate);
+  const outputData = withTrainScheduleMetadata(routedTrains, trainScheduleDate, dataLastModified);
   writeJSON(`${PROJECTS_DIRECTORY}/${projectName}/trains-1.json`, outputData);
   console.log(`车次路径结果：成功 ${Object.keys(routedTrains).length}，跳过 ${failedTrains.length}。`);
 }

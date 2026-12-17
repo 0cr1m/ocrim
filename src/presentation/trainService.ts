@@ -3,17 +3,18 @@ import type { TrainFilterMap } from '../../core/index.ts';
 
 import type { ClassifiedTrainLike } from '../../core/rules.ts';
 
-const CURRENT_CR_PREFIXES = ['G', 'D', 'C', 'S', 'Z', 'N', 'V', 'Y'] as const;
-const LEGACY_CR_PREFIXES = ['T', 'K', 'O'] as const;
+const CURRENT_CR_HIGHSPEED_PREFIXES = ['X', 'G', 'T', 'K', 'C', 'S'] as const;
+const CURRENT_CR_CONVENTIONAL_PREFIXES = ['D', 'Z', 'N', 'V', 'Y'] as const;
+const UNPREFIXED_CR_PREFIX = 'O' as const;
 
 export const TRAIN_SERVICE_FILTER_OPTIONS = [
   { key: 'CR', label: 'CR', dimensions: ['network'] },
   { key: 'TR', label: 'TR', dimensions: ['network'] },
   { key: 'THSR', label: 'THSR', dimensions: ['network', 'service'] },
-  ...CURRENT_CR_PREFIXES.map(key => ({ key, label: key, dimensions: ['service'] } as const)),
-  ...LEGACY_CR_PREFIXES.map(key => ({ key, label: key === 'O' ? '-' : key, dimensions: ['service'] } as const)),
-  { key: 'DC', label: '动车', dimensions: ['service'] },
-  { key: 'DJ', label: '动集', dimensions: ['service'] },
+  ...CURRENT_CR_HIGHSPEED_PREFIXES.map(key => ({ key, label: key, dimensions: ['service'] } as const)),
+  ...CURRENT_CR_CONVENTIONAL_PREFIXES.map(key => ({ key, label: key, dimensions: ['service'] } as const)),
+  { key: UNPREFIXED_CR_PREFIX, label: '-', dimensions: ['service'] },
+  { key: 'DC', label: '高速', dimensions: ['service'] },
   { key: 'PS', label: '普速', dimensions: ['service'] },
   { key: 'ZQ', label: '自強', dimensions: ['service'] },
   { key: 'LG', label: '莒光', dimensions: ['service'] },
@@ -24,8 +25,9 @@ export const TRAIN_SERVICE_FILTER_GROUPS = [
   {
     networkKey: 'CR',
     rows: [
-      { variant: 'circle', keys: CURRENT_CR_PREFIXES },
-      { variant: 'pill', keys: ['DC', 'DJ', 'PS'] },
+      { variant: 'circle', keys: CURRENT_CR_HIGHSPEED_PREFIXES },
+      { variant: 'circle', keys: CURRENT_CR_CONVENTIONAL_PREFIXES },
+      { variant: 'pill', keys: ['DC', 'PS'] },
     ],
   },
   {
@@ -39,6 +41,10 @@ export const TRAIN_SERVICE_FILTER_GROUPS = [
     rows: [],
   },
 ] as const;
+
+const LEGACY_SERVICE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  DJ: '动集',
+});
 
 export interface TrainServiceFilterGroup {
   readonly networkKey: string;
@@ -63,21 +69,30 @@ for (const group of TRAIN_SERVICE_FILTER_GROUPS) {
 }
 Object.freeze(TRAIN_SERVICE_FILTER_GROUPS);
 
-/** 仅在已加载的时刻表包含旧前缀时，为对应前缀提供筛选按钮。 */
+/** 仅在已加载的时刻表包含无字母前缀车次时，在普速前缀行末补充 `-` 筛选按钮。 */
 export function getTrainServiceFilterGroups(trains?: Iterable<ClassifiedTrainLike>): readonly TrainServiceFilterGroup[] {
   if (!trains) return TRAIN_SERVICE_FILTER_GROUPS;
 
-  const prefixes = new Set<string>();
+  let hasUnprefixedCrTrain = false;
   for (const train of trains) {
-    if (train.network === 'CR' && train.prefix) prefixes.add(train.prefix);
+    if (train.network === 'CR' && train.prefix === UNPREFIXED_CR_PREFIX) {
+      hasUnprefixedCrTrain = true;
+      break;
+    }
   }
-  const legacyKeys = LEGACY_CR_PREFIXES.filter(key => prefixes.has(key));
-  if (legacyKeys.length === 0) return TRAIN_SERVICE_FILTER_GROUPS;
+  if (!hasUnprefixedCrTrain) return TRAIN_SERVICE_FILTER_GROUPS;
 
   const [cr, ...otherNetworks] = TRAIN_SERVICE_FILTER_GROUPS;
-  const [prefixesRow, levelsRow] = cr.rows;
+  const [highSpeedRow, conventionalRow, levelsRow] = cr.rows;
   return [
-    { ...cr, rows: [prefixesRow, { variant: 'circle', keys: legacyKeys }, levelsRow] },
+    {
+      ...cr,
+      rows: [
+        highSpeedRow,
+        { variant: 'circle', keys: [...conventionalRow.keys, UNPREFIXED_CR_PREFIX] },
+        levelsRow,
+      ],
+    },
     ...otherNetworks,
   ];
 }
@@ -98,5 +113,5 @@ export function getTrainServiceLabel(
   const key = train.level || train.network || train.prefix || '';
   if (!key) return '';
   const configuredLabel = TRAIN_SERVICE_FILTER_OPTIONS.find(option => option.key === key)?.label;
-  return labels[key]?.label || configuredLabel || key;
+  return labels[key]?.label || configuredLabel || LEGACY_SERVICE_LABELS[key] || key;
 }

@@ -46,7 +46,7 @@ export async function runDownloadCRGtfs(options: GtfsDownloadOptions): Promise<v
     writeDownloadJsonAtomic(path.join(directory, 'gtfs', `${trainDate}.json`), { metadata: provenance, trains: result.schedule }, true);
     writeDownloadJsonAtomic(path.join(directory, 'station_info.json'), result.stations, true);
     writeDownloadJsonAtomic(path.join(directory, 'train_schedule_CR.json'), result.schedule, true);
-    mergeSchedule(directory, trainDate);
+    mergeSchedule(directory, trainDate, gtfs.metadata.lastModified ?? gtfs.metadata.publishedAt);
     console.log(`GTFS：${trainDate} 共 ${provenance.selectedTrainCount} 个车次。`);
     console.log(`GTFS：修正 ${result.correctedArrivals.length} 个跨午夜到达日期，跳过 ${result.skippedTrains.length} 个不足两个停站的车次。`);
     console.log(`来源、跳过车次与修正记录见 gtfs/${trainDate}.json。`);

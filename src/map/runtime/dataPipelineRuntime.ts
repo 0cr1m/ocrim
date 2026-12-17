@@ -188,12 +188,12 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     setLoadingDataDate?.('osm', pickManifestAssetDate(
       manifestAssets,
       'OSM.json',
-      ['dataFetchDate']
+      ['dataLastModified', 'dataFetchDate']
     ));
     setLoadingDataDate?.('trains', pickManifestAssetDate(
       manifestAssets,
       'trains.json',
-      ['trainScheduleDate', 'dataFetchDate']
+      ['dataLastModified', 'trainScheduleDate', 'dataFetchDate']
     ));
   };
 
@@ -245,7 +245,7 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     const loadedCore = await awaitWithSignal(dataLoader.loadOSMData(), signal);
     throwIfCancelled(signal);
     const core = coreService.set(loadedCore);
-    setLoadingDataDate?.('osm', pickMetadataDate(core.rail.data, ['dataFetchDate']));
+    setLoadingDataDate?.('osm', pickMetadataDate(core.rail.data, ['dataLastModified', 'dataFetchDate']));
     initializeLayerRuntimeState();
     const { mapRuntime, trainLayer } = requireRuntimeControllers();
     await awaitWithSignal(prepareInitialColorScheme(jsonConfig.value.colorScheme), signal);
@@ -298,13 +298,14 @@ export function createDataPipelineRuntime(params: DataPipelineRuntimeParams) {
     const calendarDefaultDate = readServiceCalendarDefaultDate(trainData) ?? metadataDate;
     const availableDates = readServiceCalendarDates(trainData);
     const dataFetchDate = pickMetadataDate(trainData, ['dataFetchDate']) || calendarDefaultDate;
+    const loadingTrainDate = pickMetadataDate(trainData, ['dataLastModified', 'dataFetchDate']) || calendarDefaultDate;
     const initialDefaultDate = resolveDefaultTrainDate({
       today: getTodayIsoDate(),
       publishDate: dataFetchDate,
       availableDates,
       fallbackDate: calendarDefaultDate,
     });
-    setLoadingDataDate?.('trains', dataFetchDate);
+    setLoadingDataDate?.('trains', loadingTrainDate);
     params.onTrainLoadingState?.({ status: 'loading', message: '正在准备车次索引...' });
     try {
       await replaceTrainsAsync(runtime.core, trainData, {

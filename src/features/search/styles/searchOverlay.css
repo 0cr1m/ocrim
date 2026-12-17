@@ -632,7 +632,7 @@
 
   :deep(.subgroup-row:has(.filter-btn-circle)) {
     flex-wrap: nowrap;
-    gap: 1px;
+    gap: 4px;
   }
 }
 

@@ -160,13 +160,28 @@ test('lltskb materializes multi-date rundays and emits #2 variant when timetable
     directory,
     trainDate: '2026-10-14',
     transport: {
-      download: async (_url, destination) => { fs.writeFileSync(destination, bytes); },
+      download: async (_url, destination) => {
+        fs.writeFileSync(destination, bytes);
+        return { lastModified: '2026-10-14T14:46:10.000Z' };
+      },
     },
   });
   const merged = JSON.parse(fs.readFileSync(path.join(directory, 'trains-0.json'), 'utf8'));
+  assert.equal(merged.metadata.dataLastModified, '2026-10-14T14:46:10.000Z');
   assert.equal(merged['CR:G13'].id, 'CR:G13');
   assert.deepEqual(merged['CR:G13'].rundays, ['20261014', '20261015']);
   assert.equal(merged['CR:G13#2'].id, 'CR:G13');
   assert.equal(merged['CR:G13#2'].name, 'G13');
   assert.deepEqual(merged['CR:G13#2'].rundays, ['20261016', '20261017', '20261018']);
+
+  // 复用缓存时应沿用 source.json 中记录的数据包 Last-Modified
+  await runDownloadCRLltskb({
+    directory,
+    trainDate: '2026-10-16',
+    transport: {
+      download: async () => { throw new Error('cached an.db should not redownload'); },
+    },
+  });
+  const cachedMerged = JSON.parse(fs.readFileSync(path.join(directory, 'trains-0.json'), 'utf8'));
+  assert.equal(cachedMerged.metadata.dataLastModified, '2026-10-14T14:46:10.000Z');
 });

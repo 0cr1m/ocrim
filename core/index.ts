@@ -78,6 +78,8 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
     }
     const materialized = materializeMultiDateSchedule(state.multiDateStore, options.date, {
       freezeMaterialized: true,
+      classifyTrainService: (name, train, serviceDate) =>
+        classifyTrainService(name, train, CURRENT_RAIL_SYSTEM_PROFILE, serviceDate),
     });
     options.checkCancelled?.();
     if (state.trainRevision !== revision) throw new Error('Train replacement was superseded.');
@@ -96,7 +98,7 @@ export async function replaceTrainsAsync(runtime: CoreRuntime, data: TrainSchedu
   // 字典只在稳定输入期间读取，规范化会重建所有路径；保留字段中的引用仍独立克隆。
   const copy = await finishStepsAsync(cloneDataSteps(data, 'routeSegments'), cooperativeOptions);
   const normalized = await finishStepsAsync(normalizeTrainScheduleSteps(copy.data as Parameters<typeof normalizeTrainScheduleSteps>[0], state.core.rail.stationsById,
-    (name, train) => classifyTrainService(name, train, CURRENT_RAIL_SYSTEM_PROFILE), options, !copy.rootReferenced), cooperativeOptions);
+    (name, train, serviceDate) => classifyTrainService(name, train, CURRENT_RAIL_SYSTEM_PROFILE, serviceDate), options, !copy.rootReferenced), cooperativeOptions);
   function* freezeIndexes(): Generator<void> {
     if (normalized.multiDateStore) {
       for (const template of normalized.multiDateStore.templates) {

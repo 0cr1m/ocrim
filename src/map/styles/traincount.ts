@@ -259,9 +259,30 @@ function buildSharedTrainCountStats(waysMap: WaysMap, trainData: TrainDataSource
     }
   });
 
+  const rawMetadata = !isTrainDataMap(trainData)
+    ? (trainData as Record<string, unknown>).metadata
+    : undefined;
+  const fallbackServiceDate = rawMetadata
+    && typeof rawMetadata === 'object'
+    && !Array.isArray(rawMetadata)
+    && typeof (rawMetadata as Record<string, unknown>).trainScheduleDate === 'string'
+    ? String((rawMetadata as Record<string, unknown>).trainScheduleDate)
+    : undefined;
+
   for (const [_trainId, train] of getTrainDataEntries(trainData)) {
     if (typeof train.name !== 'string' || typeof train.network !== 'string') continue;
-    const service = classifyTrainService(train.name, { ...train, network: train.network }, CURRENT_RAIL_SYSTEM_PROFILE);
+    const isHighSpeed = typeof train.highSpeed === 'number'
+      ? train.highSpeed === 1
+      : typeof train.highSpeed === 'boolean'
+        ? train.highSpeed
+        : classifyTrainService(
+          train.name,
+          typeof train.type === 'string'
+            ? { network: train.network, type: train.type }
+            : { network: train.network },
+          CURRENT_RAIL_SYSTEM_PROFILE,
+          train.serviceOriginDates?.[0] ?? train.serviceOperatingDates?.[0] ?? fallbackServiceDate,
+        ).highSpeed === 1;
     // 多日跨夜拆分车次仅统计当前日期实际运行区段，其余沿用字典/packed 路径快路径。
     const visitedDirections = collectActiveDateRouteDirections(train, routeReader, wayCount, `车次 ${_trainId}`);
 
@@ -269,7 +290,7 @@ function buildSharedTrainCountStats(waysMap: WaysMap, trainData: TrainDataSource
       const wayId = Math.floor(directionKey / 2);
       const directionFlag = directionKey % 2 === 0 ? 0 : 1;
       incrementDirectionalTrainCount(sharedStats.all, wayId, directionFlag);
-      if (service.highSpeed === 1) {
+      if (isHighSpeed) {
         incrementDirectionalTrainCount(sharedStats.highspeed, wayId, directionFlag);
       } else {
         incrementDirectionalTrainCount(sharedStats.local, wayId, directionFlag);

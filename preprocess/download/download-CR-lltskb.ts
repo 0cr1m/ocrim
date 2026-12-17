@@ -19,7 +19,19 @@ export interface LltskbDownloadOptions {
   transport?: Pick<CrSourceTransport, 'download'>;
 }
 
-async function downloadLltskbArchive(file: string, transport: Pick<CrSourceTransport, 'download'>): Promise<void> {
+function readCachedLltskbLastModified(metadataPath: string): string | undefined {
+  if (!fs.existsSync(metadataPath)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const raw = (parsed as Record<string, unknown>).lastModified;
+      if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    }
+  } catch { /* ignore invalid cache metadata */ }
+  return undefined;
+}
+
+async function downloadLltskbArchive(file: string, transport: Pick<CrSourceTransport, 'download'>): Promise<string | undefined> {
   const output = process.stdout;
   const isTerminal = output.isTTY === true;
   const startMessage = '路路通：正在从上游下载 an.db。';
@@ -36,10 +48,11 @@ async function downloadLltskbArchive(file: string, transport: Pick<CrSourceTrans
     output.write(`\r\x1b[2K路路通：已接收 ${size}${expected}。`);
   }, 1000) : undefined;
   try {
-    await transport.download(ARCHIVE_URL, file, isTerminal ? (loaded, expected) => {
+    const result = await transport.download(ARCHIVE_URL, file, isTerminal ? (loaded, expected) => {
       received = loaded;
       total = expected;
     } : undefined);
+    return result?.lastModified;
   } finally {
     if (progress) {
       clearInterval(progress);
@@ -53,21 +66,35 @@ export async function runDownloadCRLltskb(options: LltskbDownloadOptions): Promi
   const directory = path.resolve(options.directory);
   const root = path.join(directory, 'lltskb');
   const cache = path.join(root, 'an.db');
+  const sourceMetadataPath = path.join(root, 'source.json');
   fs.mkdirSync(root, { recursive: true });
   const staging = options.refresh || !fs.existsSync(cache) || fs.statSync(cache).size === 0
     ? fs.mkdtempSync(path.join(root, '.download-')) : undefined;
   try {
     const archive = staging ? path.join(staging, 'an.db') : cache;
-    if (staging) await downloadLltskbArchive(archive, options.transport ?? crSourceTransport);
+    const downloadedLastModified = staging
+      ? await downloadLltskbArchive(archive, options.transport ?? crSourceTransport)
+      : undefined;
+    const dataLastModified = staging
+      ? downloadedLastModified
+      : readCachedLltskbLastModified(sourceMetadataPath);
     const archiveOrigin = staging ? '下载的' : '缓存的';
     console.log(`路路通：正在从${archiveOrigin} an.db 提取 ${trainDate} 的时刻表。`);
     const { schedule, stations, stationEntries, selectedTrainCount } = readLltskbArchive(archive, trainDate);
-    if (staging) fs.renameSync(archive, cache);
+    if (staging) {
+      fs.renameSync(archive, cache);
+      writeDownloadJsonAtomic(sourceMetadataPath, {
+        source: 'lltskb',
+        sourceUrl: ARCHIVE_URL,
+        ...(downloadedLastModified ? { lastModified: downloadedLastModified } : {}),
+        downloadedAt: new Date().toISOString(),
+      }, true);
+    }
     writeDownloadJsonAtomic(path.join(root, `${trainDate.replaceAll('-', '')}.json`), schedule, true);
     writeDownloadJsonAtomic(path.join(root, 'station_name.json'), stationEntries, true);
     writeDownloadJsonAtomic(path.join(directory, 'station_info.json'), stations, true);
     writeDownloadJsonAtomic(path.join(directory, 'train_schedule_CR.json'), schedule, true);
-    mergeSchedule(directory, trainDate);
+    mergeSchedule(directory, trainDate, dataLastModified);
     const totalEntries = Object.keys(schedule).length;
     const variantSuffix = totalEntries > selectedTrainCount ? `（含多日期版本共 ${totalEntries} 条）` : '';
     console.log(`路路通：${trainDate} 共 ${selectedTrainCount} 个车次${variantSuffix}，车站资料 ${stationEntries.length} 条。`);

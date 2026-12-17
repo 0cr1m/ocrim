@@ -117,7 +117,7 @@ const service = classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTE
 | 导出 | 行为 |
 | --- | --- |
 | `CURRENT_RAIL_SYSTEM_PROFILE` | 深度冻结的默认 CR / TR / THSR 服务分类、速度阈值与车次正则配置 |
-| `classifyTrainService(name, train, profile)` | 推断车次的 `network`、`highSpeed`、`level`、`prefix`、`filterKeys` 与速度阈值 |
+| `classifyTrainService(name, train, profile, date?)` | 推断车次的 `network`、`highSpeed`、`level`、`prefix`、`filterKeys` 与速度阈值；可选 `date`（`YYYY-MM-DD` / `YYYYMMDD`）按对应开行日期规则分类，缺省使用最新规则 |
 | `getTrainServiceFilterKeys(train)` | 读取或补全车次标准化筛选键列表 |
 | `matchesTrainServiceFilter(train, filterMap)` | 判断车次是否通过当前筛选器（未声明维度不限制） |
 | `isValidTrainServiceName(name, profile)` | 按 `profile.trainServices.codePattern` 校验车次展示名 |

@@ -62,8 +62,54 @@ type ClassifiedTrainService = {
 
 type TrainServiceClassifier = (
   name: string,
-  train: RawTrainRecord & { network: string },
+  train: { readonly network: string; readonly type?: string },
+  serviceDate?: string,
 ) => ClassifiedTrainService;
+
+function normalizeScheduleDateToken(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const isoDate = /^\d{8}$/.test(trimmed)
+    ? `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`
+    : trimmed;
+  return isValidIsoDate(isoDate) ? isoDate : null;
+}
+
+function readEarliestRundayDate(train: RawTrainRecord): string | undefined {
+  const rawRundays = train.rundays;
+  if (!Array.isArray(rawRundays) || rawRundays.length === 0) return undefined;
+  let earliest: string | undefined;
+  for (const token of rawRundays) {
+    const isoDate = normalizeScheduleDateToken(token);
+    if (isoDate && (earliest === undefined || isoDate < earliest)) {
+      earliest = isoDate;
+    }
+  }
+  return earliest;
+}
+
+function isSameClassifiedTrainService(
+  baseRecord: Omit<TrainRecord, 'id' | 'serviceDayOffsets' | 'serviceOriginDates'>,
+  nextService: ClassifiedTrainService,
+): boolean {
+  if (
+    baseRecord.network !== nextService.network
+    || baseRecord.highSpeed !== nextService.highSpeed
+    || baseRecord.level !== nextService.level
+    || baseRecord.prefix !== nextService.prefix
+    || baseRecord.validationMaxSpeedKmh !== nextService.validationMaxSpeedKmh
+    || baseRecord.rolloverMaxSpeedKmh !== nextService.rolloverMaxSpeedKmh
+  ) {
+    return false;
+  }
+  const baseKeys = baseRecord.filterKeys ?? [];
+  const nextKeys = nextService.filterKeys ?? [];
+  if (baseKeys.length !== nextKeys.length) return false;
+  for (let index = 0; index < baseKeys.length; index += 1) {
+    if (baseKeys[index] !== nextKeys[index]) return false;
+  }
+  return true;
+}
 
 interface NormalizeTrainScheduleOptions {
   warnLog?: (message: string) => void;
@@ -201,6 +247,8 @@ export interface MultiDateTrainTemplate {
   readonly serviceDayPatternIndex: number;
   readonly daySpan: number;
   readonly serviceOperatingDates: readonly string[];
+  /** 生成 baseRecord 分类字段时所用的基准开行日期。 */
+  readonly classificationDate?: string;
   /** 已规范化的车次共享字段（不含随激活日期变化的 id / serviceDayOffsets / serviceOriginDates）。 */
   readonly baseRecord: Omit<TrainRecord, 'id' | 'serviceDayOffsets' | 'serviceOriginDates'>;
 }
@@ -231,10 +279,11 @@ export type NormalizedTrainScheduleData = {
 export function materializeMultiDateSchedule(
   store: MultiDateScheduleStore,
   requestedDate?: string,
-  options: { freezeMaterialized?: boolean } = {},
+  options: { freezeMaterialized?: boolean; classifyTrainService?: TrainServiceClassifier } = {},
 ): NormalizedTrainScheduleData {
   const { serviceCalendar, stationPinyinByName, multiVariantCanonicalIds, templates } = store;
   const freezeMaterialized = options.freezeMaterialized === true;
+  const reclassifyTrainService = options.classifyTrainService;
   const activeDate = requestedDate ?? serviceCalendar.defaultDate;
   const resolvedIndex = serviceCalendar.dateIndexByDate.get(activeDate);
   if (resolvedIndex === undefined) {
@@ -331,6 +380,7 @@ export function materializeMultiDateSchedule(
   const createMaterializedRecord = (
     template: MultiDateTrainTemplate,
     instanceId: string,
+    classificationDate?: string,
     offsets?: number[],
     originDates?: string[],
   ): TrainRecord => {
@@ -338,8 +388,32 @@ export function materializeMultiDateSchedule(
       if (offsets) Object.freeze(offsets);
       if (originDates) Object.freeze(originDates);
     }
+    let serviceOverride: ClassifiedTrainService | undefined;
+    if (
+      reclassifyTrainService
+      && classificationDate !== undefined
+      && classificationDate !== template.classificationDate
+    ) {
+      const nextService = reclassifyTrainService(
+        template.baseRecord.name,
+        typeof template.baseRecord.type === 'string'
+          ? { network: template.baseRecord.network, type: template.baseRecord.type }
+          : { network: template.baseRecord.network },
+        classificationDate,
+      );
+      if (nextService.network !== template.baseRecord.network) {
+        throw new Error(`车次 ${instanceId} 的分类网络与身份网络不一致`);
+      }
+      if (!isSameClassifiedTrainService(template.baseRecord, nextService)) {
+        if (freezeMaterialized && nextService.filterKeys) {
+          Object.freeze(nextService.filterKeys);
+        }
+        serviceOverride = nextService;
+      }
+    }
     const record: TrainRecord = {
       ...template.baseRecord,
+      ...(serviceOverride ?? {}),
       id: instanceId,
       ...(offsets ? { serviceDayOffsets: offsets } : {}),
       ...(originDates ? { serviceOriginDates: originDates } : {}),
@@ -365,7 +439,13 @@ export function materializeMultiDateSchedule(
       const instanceId = needsDisambiguation
         ? `${canonicalId}@${candidate.originDates[0]!}`
         : canonicalId;
-      const record = createMaterializedRecord(candidate.template, instanceId, candidate.offsets, candidate.originDates);
+      const record = createMaterializedRecord(
+        candidate.template,
+        instanceId,
+        candidate.originDates[0],
+        candidate.offsets,
+        candidate.originDates,
+      );
       trainsMap.set(instanceId, record);
       getTrainSearchNames(record.name, record.numberFull).forEach((name) => {
         const trainIds = trainIdsByName.get(name) || [];
@@ -389,7 +469,7 @@ export function materializeMultiDateSchedule(
       const futureTrainId = hasConflict
         ? `${canonicalId}@${candidate.firstFutureDate}`
         : canonicalId;
-      const record = createMaterializedRecord(candidate.template, futureTrainId);
+      const record = createMaterializedRecord(candidate.template, futureTrainId, candidate.firstFutureDate);
       transferTemplates.push({
         train: record,
         trainId: futureTrainId,
@@ -401,7 +481,11 @@ export function materializeMultiDateSchedule(
   for (const [canonicalId, pastGroup] of pastOnlyVariantsByCanonicalId) {
     pastGroup.sort((left, right) => left.firstOperatingDate.localeCompare(right.firstOperatingDate));
     for (const candidate of pastGroup) {
-      const record = createMaterializedRecord(candidate.template, `${canonicalId}@${candidate.firstOperatingDate}`);
+      const record = createMaterializedRecord(
+        candidate.template,
+        `${canonicalId}@${candidate.firstOperatingDate}`,
+        candidate.firstOperatingDate,
+      );
       pushVariantIfMulti(canonicalId, record);
     }
   }
@@ -564,7 +648,14 @@ export function* normalizeTrainScheduleSteps(
       }
     });
 
-    const service = classifyTrainService(identity.name, { ...train, network: identity.network });
+    const classificationDate = serviceOperatingDates[0] ?? readEarliestRundayDate(train) ?? activeDate;
+    const service = classifyTrainService(
+      identity.name,
+      typeof train.type === 'string'
+        ? { network: identity.network, type: train.type }
+        : { network: identity.network },
+      classificationDate,
+    );
     if (service.network !== identity.network) {
       throw new Error(`车次 ${trainId} 的分类网络与身份网络不一致`);
     }
@@ -656,6 +747,7 @@ export function* normalizeTrainScheduleSteps(
         serviceDayPatternIndex,
         daySpan,
         serviceOperatingDates,
+        ...(classificationDate !== undefined ? { classificationDate } : {}),
         baseRecord,
       });
     } else {
@@ -684,7 +776,7 @@ export function* normalizeTrainScheduleSteps(
       multiVariantCanonicalIds,
       templates: Object.freeze(multiDateTemplates),
     });
-    return materializeMultiDateSchedule(store, activeDate);
+    return materializeMultiDateSchedule(store, activeDate, { classifyTrainService });
   }
 
   return {

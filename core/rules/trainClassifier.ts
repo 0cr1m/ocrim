@@ -1,4 +1,4 @@
-import type { RailSystemProfile } from './railSystemProfile.ts';
+import type { RailSystemProfile, TrainNamePrefixRule } from './railSystemProfile.ts';
 
 export interface TrainClassifierInput {
   readonly network: string;
@@ -33,15 +33,58 @@ function uniqueFilterKeys(...keys: Array<string | undefined>): string[] {
   return [...new Set(keys.filter((key): key is string => Boolean(key)))];
 }
 
+function normalizeClassificationDate(date: string): string {
+  const trimmed = date.trim();
+  const isoDate = /^\d{8}$/.test(trimmed)
+    ? `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`
+    : trimmed;
+  if (!isValidInstanceDateSuffix(isoDate)) {
+    throw new RangeError(`无效的车次开行日期: ${date}`);
+  }
+  return isoDate;
+}
+
+function resolveDefaultNetworkPrefixRules(
+  defaultNetwork: RailSystemProfile['trainServices']['defaultNetwork'],
+  isoDate?: string,
+): Readonly<Record<string, TrainNamePrefixRule>> {
+  if (isoDate === undefined) return defaultNetwork.prefixRules;
+  const datedRules = defaultNetwork.datedPrefixRules;
+  if (!datedRules || datedRules.length === 0) {
+    return defaultNetwork.prefixRules;
+  }
+  let baselineRules: Readonly<Record<string, TrainNamePrefixRule>> | undefined;
+  let matchedEffectiveFrom: string | undefined;
+  let matchedRules: Readonly<Record<string, TrainNamePrefixRule>> | undefined;
+
+  for (const entry of datedRules) {
+    if (entry.effectiveFrom === undefined) {
+      baselineRules ??= entry.prefixRules;
+      continue;
+    }
+    if (
+      entry.effectiveFrom <= isoDate
+      && (matchedEffectiveFrom === undefined || entry.effectiveFrom >= matchedEffectiveFrom)
+    ) {
+      matchedEffectiveFrom = entry.effectiveFrom;
+      matchedRules = entry.prefixRules;
+    }
+  }
+  return matchedRules ?? baselineRules ?? defaultNetwork.prefixRules;
+}
+
 /**
- * 功能：根据车次展示名和系统服务目录推断标准化服务属性。
+ * 功能：根据车次展示名、系统服务目录及可选开行日期（YYYY-MM-DD 或 YYYYMMDD）推断标准化服务属性。
+ * 说明：缺省 date 时使用 profile.trainServices.defaultNetwork.prefixRules（最新规则）。
  * 副作用：无。
  */
 export function classifyTrainService(
   trainName: string,
   train: TrainClassifierInput,
   profile: RailSystemProfile,
+  date?: string,
 ): TrainServiceClass {
+  const isoDate = date !== undefined ? normalizeClassificationDate(date) : undefined;
   const code0 = trainName.split('/')[0] || '';
   const typeText = String(train?.type || '');
   const serviceCatalog = profile.trainServices;
@@ -66,8 +109,9 @@ export function classifyTrainService(
   if (train.network !== defaultNetwork.network) {
     throw new Error(`未配置的车次网络: ${train.network}`);
   }
+  const activePrefixRules = resolveDefaultNetworkPrefixRules(defaultNetwork, isoDate);
   const candidatePrefix = code0.charAt(0);
-  const prefixRule = defaultNetwork.prefixRules[candidatePrefix];
+  const prefixRule = activePrefixRules[candidatePrefix];
   const prefix = prefixRule ? candidatePrefix : defaultNetwork.fallbackPrefix;
   let level = prefixRule?.level || defaultNetwork.defaultLevel;
 

@@ -249,13 +249,20 @@ function printPbfDataUpdateTime(label: string, filePath: string, task: OsmiumDow
  * 副作用：必要时请求 PBF；网络或远端读取失败时重复下载，完整下载后原子替换缓存。
  * 边界与异常：本地写入、关闭或替换失败立即抛错，清理本次临时文件；不重复网络请求。
  */
-export async function downloadFile(url: string, filePath: string, label: string, task: OsmiumDownloadOptions): Promise<void> {
+function normalizeTimestampHeader(value: unknown): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+}
+
+export async function downloadFile(url: string, filePath: string, label: string, task: OsmiumDownloadOptions): Promise<string | undefined> {
   if ((task.skipDownload || !task.refresh) && fs.existsSync(filePath)) {
     const info = spawnSync(task.osmiumBin, ['fileinfo', filePath], { stdio: 'ignore' });
     if (info.status === 0) {
       const stats = fs.statSync(filePath);
       console.log(`${filePath} already exists, skipping download. File size: ${formatBytes(stats.size)}`);
-      return;
+      return undefined;
     }
     if (task.skipDownload) throw new Error(`Invalid local PBF with --skip-download: ${filePath}`);
     console.log(`${filePath} 无效，仅重新下载该 PBF。`);
@@ -273,6 +280,7 @@ export async function downloadFile(url: string, filePath: string, label: string,
   const userAgent = contactEmail ? `ocrim/1.0 (${contactEmail})` : 'ocrim/1.0';
   ensureDir(path.dirname(filePath));
   const tempFilePath = `${filePath}.${randomUUID()}.tmp`;
+  let lastModified: string | undefined;
   try {
     for (;;) {
       let response;
@@ -289,6 +297,7 @@ export async function downloadFile(url: string, filePath: string, label: string,
         continue;
       }
 
+      lastModified = normalizeTimestampHeader(response.headers?.['last-modified']);
       const input = response.data;
       let sourceFailed = input.errored !== null;
       let outputFailed = false;
@@ -332,8 +341,13 @@ export async function downloadFile(url: string, filePath: string, label: string,
     }
 
     fs.renameSync(tempFilePath, filePath);
+    if (lastModified) {
+      const mtime = new Date(lastModified);
+      fs.utimesSync(filePath, mtime, mtime);
+    }
     const stats = fs.statSync(filePath);
     process.stdout.write(`\x1b[2K\rDownload succeeded for ${label}     File size: ${formatBytes(stats.size)}\n`);
+    return lastModified;
   } finally {
     fs.rmSync(tempFilePath, { force: true });
   }
@@ -954,14 +968,14 @@ function writeCompactJSON(fileName: string, data: Record<string, unknown>): void
  * - 返回值: Promise<void>
  * 副作用：下载、过滤并写出指定区域的 OSM 区域 JSON。
  */
-async function buildAreaJSON(source: OsmiumSource, task: OsmiumTaskContext): Promise<void> {
+async function buildAreaJSON(source: OsmiumSource, task: OsmiumTaskContext): Promise<string | undefined> {
   const areaJsonFileName = getAreaJsonFileName(source, task);
   if (!task.force && fs.existsSync(areaJsonFileName)) {
     try {
       const cached = readAreaJsonData(areaJsonFileName);
       if (cached.elements.length > 0 && cached.platformDataVersion === OSM_PLATFORM_DATA_VERSION) {
         console.log(`${areaJsonFileName} already exists, skipping area build.`);
-        return;
+        return undefined;
       }
     } catch {
       // 旧版本中断时可能留下不完整文件；只重建这一份。
@@ -974,7 +988,7 @@ async function buildAreaJSON(source: OsmiumSource, task: OsmiumTaskContext): Pro
   }
 
   const pbfFileName = path.join(task.pbfDirectory, getPbfFileName(source));
-  await downloadFile(source.url, pbfFileName, source.name, task);
+  const lastModified = await downloadFile(source.url, pbfFileName, source.name, task);
   printPbfDataUpdateTime(source.name, pbfFileName, task);
   const filteredPbfFileName = buildFilteredPbf(source, pbfFileName, task);
   const oplFileName = buildOpl(source, filteredPbfFileName, task);
@@ -987,6 +1001,28 @@ async function buildAreaJSON(source: OsmiumSource, task: OsmiumTaskContext): Pro
 
   ensureDir(task.areaDirectory);
   writeCompactJSON(areaJsonFileName, { ...data, platformDataVersion: OSM_PLATFORM_DATA_VERSION });
+  return lastModified;
+}
+
+function resolveOsmDataLastModified(
+  task: OsmiumTaskContext,
+  downloadedLastModifiedByArea: ReadonlyMap<string, string>,
+): string | undefined {
+  let latestTimestamp = -Infinity;
+  let latestIso: string | undefined;
+  for (const source of sources) {
+    const fromHeader = downloadedLastModifiedByArea.get(source.name);
+    const pbfFile = path.join(task.pbfDirectory, getPbfFileName(source));
+    const candidate = fromHeader
+      ?? (fs.existsSync(pbfFile) ? normalizeTimestampHeader(getPbfDataUpdateTime(pbfFile, task)) : undefined);
+    if (!candidate) continue;
+    const ms = Date.parse(candidate);
+    if (Number.isFinite(ms) && ms > latestTimestamp) {
+      latestTimestamp = ms;
+      latestIso = candidate;
+    }
+  }
+  return latestIso;
 }
 
 /**
@@ -997,7 +1033,10 @@ async function buildAreaJSON(source: OsmiumSource, task: OsmiumTaskContext): Pro
  * - 返回值: void
  * 副作用：读取 osmium 区域 JSON 并写出 data-process-0.json。
  */
-function mergeAreaFiles(task: OsmiumTaskContext): void {
+function mergeAreaFiles(
+  task: OsmiumTaskContext,
+  downloadedLastModifiedByArea: ReadonlyMap<string, string>,
+): void {
   const areas = sources.map((source) => {
     const data = readAreaJsonData(getAreaJsonFileName(source, task));
     return {
@@ -1005,10 +1044,12 @@ function mergeAreaFiles(task: OsmiumTaskContext): void {
       elements: data.elements,
     };
   });
+  const dataLastModified = resolveOsmDataLastModified(task, downloadedLastModifiedByArea);
 
   writeCompactJSON(task.outputFile, {
     metadata: {
       dataFetchDate: task.dataFetchDate,
+      ...(dataLastModified ? { dataLastModified } : {}),
     },
     areas,
   });
@@ -1055,11 +1096,13 @@ async function main(task: OsmiumTaskContext): Promise<void> {
   ensureDir(task.oplDirectory);
   ensureDir(task.areaDirectory);
 
+  const downloadedLastModifiedByArea = new Map<string, string>();
   for (const source of sources) {
-    await buildAreaJSON(source, task);
+    const lastModified = await buildAreaJSON(source, task);
+    if (lastModified) downloadedLastModifiedByArea.set(source.name, lastModified);
   }
 
-  mergeAreaFiles(task);
+  mergeAreaFiles(task, downloadedLastModifiedByArea);
 }
 
 /**

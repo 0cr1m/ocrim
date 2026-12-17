@@ -14,9 +14,20 @@ export const GTFS_RELEASE_API = 'https://api.github.com/repos/wensimehrp/chinese
 const VERSION_URL = 'https://gateway.zenglingkun.cn/api/v2/info';
 const DOWNLOAD_URL = 'https://gateway.zenglingkun.cn/api/v2/url/db';
 
+export interface CrDownloadResult {
+  lastModified?: string;
+}
+
 export interface CrSourceTransport {
   getJson(url: string): Promise<unknown>;
-  download(url: string, destination: string, onProgress?: (received: number, total?: number) => void): Promise<void>;
+  download(url: string, destination: string, onProgress?: (received: number, total?: number) => void): Promise<void | CrDownloadResult>;
+}
+
+function parseHttpLastModified(value: unknown): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const timestamp = Date.parse(raw);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
 }
 
 /** 连接重置或上游 5xx 最多尝试三次；格式、磁盘、认证和限流错误直接失败。 */
@@ -52,23 +63,33 @@ async function requestJson(url: string): Promise<{ ok: true; data: unknown } | {
   }
 }
 
-async function downloadToFile(url: string, destination: string, onProgress?: (received: number, total?: number) => void): Promise<string | undefined> {
+async function downloadToFile(
+  url: string,
+  destination: string,
+  onProgress?: (received: number, total?: number) => void,
+): Promise<{ ok: true; lastModified?: string } | { ok: false; detail: string }> {
   try {
+    let lastModified: string | undefined;
     await retrySourceIo(async () => {
       const response = await axios.get<Readable>(url, { responseType: 'stream', timeout: 60000,
         signal: AbortSignal.timeout(10 * 60 * 1000), headers: { 'User-Agent': 'OCRIM-CR-downloader/1.0' },
         ...(onProgress && { onDownloadProgress: ({ loaded, total }) => onProgress(loaded, total) }),
       });
+      lastModified = parseHttpLastModified(response.headers?.['last-modified']);
       const output = fs.createWriteStream(destination, { flags: 'wx' });
       let ownsFile = false;
       output.once('open', () => { ownsFile = true; });
       try { await pipeline(response.data, output); }
       catch (error) { if (ownsFile) fs.rmSync(destination, { force: true }); throw error; }
+      if (lastModified) {
+        const mtime = new Date(lastModified);
+        fs.utimesSync(destination, mtime, mtime);
+      }
     });
-    return undefined;
+    return { ok: true, ...(lastModified ? { lastModified } : {}) };
   } catch (error) {
     // 不传播含临时签名 URL 的 Axios 错误，仅保留状态码或网络错误码。
-    return describeTransportError(error) || 'unknown';
+    return { ok: false, detail: describeTransportError(error) || 'unknown' };
   }
 }
 
@@ -81,10 +102,11 @@ export const crSourceTransport: CrSourceTransport = {
     return result.data;
   },
   async download(url, destination, onProgress) {
-    const detail = await downloadToFile(url, destination, onProgress);
-    if (detail) {
-      throw new Error(detail === 'unknown' ? 'CR 来源文件下载失败，请重试。' : `CR 来源文件下载失败（${detail}），请重试。`);
+    const result = await downloadToFile(url, destination, onProgress);
+    if (!result.ok) {
+      throw new Error(result.detail === 'unknown' ? 'CR 来源文件下载失败，请重试。' : `CR 来源文件下载失败（${result.detail}），请重试。`);
     }
+    return result.lastModified ? { lastModified: result.lastModified } : undefined;
   },
 };
 
@@ -93,6 +115,7 @@ export interface SourceMetadata {
   sourceUrl: string;
   sha256: string;
   downloadedAt: string;
+  lastModified?: string;
   release?: string;
   publishedAt?: string;
   assetUrl?: string;
@@ -212,11 +235,13 @@ export async function prepareCrSource(directory: string, source: 'gtfs' | 'railg
       const expectedUrl = `${GTFS_REPOSITORY}/releases/download/${encodeURIComponent(release.tag_name)}/output_gtfs.zip`;
       if (asset.browser_download_url !== expectedUrl) throw new Error('GTFS 下载地址与官方仓库发布不一致。');
       if (asset.digest !== undefined && asset.digest !== null && (typeof asset.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(asset.digest))) throw new Error('GTFS 发布校验值无效。');
-      await transport.download(expectedUrl, file);
+      const downloadResult = await transport.download(expectedUrl, file);
       const sha256 = await hashSource(file);
       if (asset.digest && asset.digest !== `sha256:${sha256}`) throw new Error('GTFS 发布 SHA-256 校验失败。');
+      const lastModified = downloadResult?.lastModified ?? release.published_at;
       metadata = { source: 'ChinaRailwayGTFS', sourceUrl: GTFS_REPOSITORY, release: release.tag_name,
-        publishedAt: release.published_at, assetUrl: expectedUrl, downloadedAt: new Date().toISOString(), sha256 };
+        publishedAt: release.published_at, assetUrl: expectedUrl, downloadedAt: new Date().toISOString(),
+        ...(lastModified ? { lastModified } : {}), sha256 };
     } else {
       const version = await transport.getJson(VERSION_URL);
       if (!isRecord(version) || !Number.isSafeInteger(version.latest_db) || Number(version.latest_db) < 0
@@ -228,11 +253,13 @@ export async function prepareCrSource(directory: string, source: 'gtfs' | 'railg
       const archiveDate = /\/(\d{8})\.zip$/.exec(url.pathname)?.[1];
       if (archiveDate && archiveDate !== version.db) throw new Error('RailGo 官方版本与下载包日期不一致。');
       const zip = path.join(staging, 'database.zip');
-      await transport.download(url.href, zip);
+      const downloadResult = await transport.download(url.href, zip);
       await extractRailgoDatabase(zip, file);
       metadata = { source: 'RailGo-offline', sourceUrl: 'https://github.com/RailGoApps/RailGo/blob/main/pages/oobe/download.vue',
         versionUrl: VERSION_URL, downloadUrlEndpoint: DOWNLOAD_URL, databaseVersion: Number(version.latest_db), databaseDate,
-        downloadedAt: new Date().toISOString(), sha256: await hashSource(file) };
+        downloadedAt: new Date().toISOString(),
+        ...(downloadResult?.lastModified ? { lastModified: downloadResult.lastModified } : {}),
+        sha256: await hashSource(file) };
     }
     return { file, metadata,
       commit() { fs.renameSync(file, target); writeDownloadJsonAtomic(metadataPath, metadata, true); },

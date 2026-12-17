@@ -338,7 +338,10 @@ test('built core entries run and typecheck in an external project without framew
     import { TRAIN_ROUTE_PATH_ENCODING, TRAIN_ROUTE_SEGMENT_ENCODING, prepareTrainRoutes, decodeTrainRoute, collectTrainRouteDirections, encodeOsmHybrid, decodeOsmHybrid, decodePublishedData, isVersionedDataAssetPath } from '@ocrim/core/codecs';
     if (createStationId('TR', '臺北') !== 'TR:臺北') throw Error('identity');
     if (classifyTrainService('G1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE).level !== 'DC') throw Error('classification');
+    if (classifyTrainService('T1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, '2026-11-24').level !== 'PS') throw Error('dated classification pre');
+    if (classifyTrainService('T1', { network: 'CR' }, CURRENT_RAIL_SYSTEM_PROFILE, '2026-12-28').level !== 'DC') throw Error('dated classification post');
     if (!Object.isFrozen(CURRENT_RAIL_SYSTEM_PROFILE.trainServices.defaultNetwork.prefixRules.G)) throw Error('mutable rules');
+    if (!Object.isFrozen(CURRENT_RAIL_SYSTEM_PROFILE.trainServices.defaultNetwork.datedPrefixRules?.[0]?.prefixRules.T)) throw Error('mutable dated rules');
     const data = prepareTrainRoutes({ metadata: { routePathEncoding: TRAIN_ROUTE_PATH_ENCODING, routeSegmentEncoding: TRAIN_ROUTE_SEGMENT_ENCODING }, routeSegments: [[[4], 2]] });
     if (decodeTrainRoute({ paths: [0] }, data).dists[0] !== 2) throw Error('data decoding');
     if ([...collectTrainRouteDirections({ paths: [0] }, data, 2)][0] !== 2) throw Error('directions');
@@ -392,6 +395,7 @@ test('built core entries run and typecheck in an external project without framew
     import { analyzeRailwayTopology, buildRailNodeConnectionIndex, findRailWayIdsByName, analyzeStationTrainDirections, analyzeStationTrainMovements, collectTrainArrivalRangeStationIds, collectTrainArrivalRangeWayIds, calculateTrainScheduleStats, analyzeTrainStatistics, type RailwayTopology, type StationTrainVisit, type StationTrainDirection, type StationTrainMovement, type TrainScheduleStats, type TrainStatistics } from '@ocrim/core/analysis';
     const profile: RailSystemProfile = CURRENT_RAIL_SYSTEM_PROFILE;
     classifyTrainService('G1', { network: 'CR' }, profile);
+    classifyTrainService('T1', { network: 'CR' }, profile, '2026-12-28');
     const data: TrainRouteData = prepareTrainRoutes({});
     decodeTrainRoute({ paths: [], dists: [] }, data);
     // @ts-expect-error classification requires an explicit profile
