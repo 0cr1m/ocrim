@@ -1182,11 +1182,11 @@ test('train detail shows operating dates, multiple query dates and clickable pas
       ['2026-10-14', '2026-10-15', '2026-10-16'],
       ['2026-10-14', '2026-10-15', '2026-10-16'],
     ),
-    '2026-10-14 ~ 10-16（共 3 天，每日开行）',
+    '2026-10-14 ~ 10-16（每日开行）',
   );
   assert.equal(
     formatOperatingDateSummary(['2026-10-01', '2026-10-03', '2026-10-05', '2026-10-07']),
-    '2026-10-01、2026-10-03、2026-10-05 等（共 4 天）',
+    '2026-10-01、2026-10-03、2026-10-05 等',
   );
 
   const osm = buildCompactPublishedOsmData(buildMinimalOsm());
@@ -1208,7 +1208,7 @@ test('train detail shows operating dates, multiple query dates and clickable pas
     { originDate: '2026-10-14', dayOffset: 0, label: '当日始发' },
   ]);
   assert.deepEqual(oct14G13.infoPayload?.operatingDates, ['2026-10-14', '2026-10-15']);
-  assert.equal(oct14G13.infoPayload?.operatingDateSummary, '2026-10-14 ~ 10-15（共 2 天）');
+  assert.equal(oct14G13.infoPayload?.operatingDateSummary, '2026-10-14 ~ 10-15');
   assert.equal(oct14G13.infoPayload?.otherTimetables?.length, 1);
   assert.equal(oct14G13.infoPayload?.otherTimetables?.[0]?.trainId, 'CR:G13@2026-10-16');
   assert.equal(oct14G13.infoPayload?.otherTimetables?.[0]?.departTime, 9 * 60 + 30);
@@ -1291,7 +1291,7 @@ test('buildTrainMiniCalendarView renders 1-week default window with pattern summ
     operatingDates: ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'],
     expanded: false,
   })!;
-  assert.equal(dailyOvernight.summaryLabel, '12/9–12/12 每日（4天）');
+  assert.equal(dailyOvernight.summaryLabel, '12/9–12/12 每日');
   const flatOvernight = dailyOvernight.weeks.flat();
   assert.deepEqual(flatOvernight.filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
   assert.deepEqual(flatOvernight.filter((c) => c.isInTransitOrigin).map((c) => c.date), ['2026-12-10', '2026-12-11']);
@@ -1333,14 +1333,16 @@ test('buildTrainMiniCalendarView renders 1-week default window with pattern summ
   assert.ok(futureVariantExpanded.weeks.length > 3);
   assert.deepEqual(futureVariantExpanded.weeks.flat().filter((c) => c.isQueryDate).map((c) => c.date), ['2026-12-11']);
 
-  // 5. 开行规律摘要覆盖每日、周末与单日
+  // 5. 开行规律摘要覆盖每日、周末、单日与非规律部分开行（不统计天数）
   const twoWeeks = Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 7).padStart(2, '0')}`);
-  assert.equal(summarizeTrainOperatingPattern(twoWeeks, twoWeeks), '每日开行（14天）');
+  assert.equal(summarizeTrainOperatingPattern(twoWeeks, twoWeeks), '每日开行');
   assert.equal(
     summarizeTrainOperatingPattern(['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-18', '2026-12-19', '2026-12-20'], twoWeeks),
-    '逢周五至周日（6天）',
+    '逢周五至周日',
   );
   assert.equal(summarizeTrainOperatingPattern(['2026-12-17'], twoWeeks), '仅 12/17 开行');
+  assert.equal(summarizeTrainOperatingPattern(['2026-12-10', '2026-12-12'], twoWeeks), '12/10、12/12 开行');
+  assert.equal(summarizeTrainOperatingPattern(['2026-12-07', '2026-12-10', '2026-12-16'], twoWeeks), '12/7–12/16 部分开行');
 });
 
 test('core replaceTrainsAsync(core, undefined, { date }) switches dates purely in memory with frozen snapshots and atomic error recovery', async () => {

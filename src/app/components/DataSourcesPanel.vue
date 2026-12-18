@@ -17,9 +17,6 @@
     </button>
   </Teleport>
 
-  <TrainStatisticsPanel v-model:visible="statisticsVisible" :trains="trains" :attribution-target="attributionTarget"
-    @select-train="emit('select-train', $event)" @select-station="emit('select-station', $event)" />
-
   <Teleport to="body">
     <dialog
       id="data-sources-dialog"
@@ -86,12 +83,8 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
-import type { TrainsCore } from '../../../core/index.ts';
-import TrainStatisticsPanel from './TrainStatisticsPanel.vue';
 
-defineProps<{ trains: TrainsCore | null; syntheticData: { osm: boolean; trains: boolean } }>();
-const statisticsVisible = defineModel<boolean>('statisticsVisible', { default: false });
-const emit = defineEmits<{ 'select-train': [trainId: string]; 'select-station': [stationId: string] }>();
+defineProps<{ syntheticData: { osm: boolean; trains: boolean } }>();
 
 const appBasePath = process.env.BASE_URL || '/';
 const isDevelopment = process.env.NODE_ENV === 'development';
@@ -126,7 +119,7 @@ defineExpose({ open });
 </script>
 
 <style scoped>
-:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
+:global(#map-container .ol-attribution :is(.data-sources-trigger, .attribution-github-link)) {
   display: none;
   flex: 0 0 auto;
   order: 1;
@@ -142,23 +135,18 @@ defineExpose({ open });
   cursor: pointer;
 }
 
-:global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
+:global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .attribution-github-link)) {
   display: block;
 }
 
-:global(#map-container .ol-attribution :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link):is(:hover, :focus-visible)) {
+:global(#map-container .ol-attribution :is(.data-sources-trigger, .attribution-github-link):is(:hover, :focus-visible)) {
   color: #1d4ed8;
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
 }
 
-:global(#map-container .ol-attribution .train-statistics-trigger:disabled) {
-  color: #94a3b8;
-  cursor: wait;
-}
-
 @media (max-width: 359px) {
-  :global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .train-statistics-trigger, .attribution-github-link)) {
+  :global(#map-container .ol-attribution:not(.ol-collapsed) :is(.data-sources-trigger, .attribution-github-link)) {
     padding: 0 1px;
   }
 }

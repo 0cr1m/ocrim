@@ -54,14 +54,12 @@ function createHistoryHarness() {
     refresh: () => { refreshes += 1; },
   };
   const routeDetailLevel = ref(1);
-  const statisticsVisible = ref(false);
   let present = (payload: AppInfoPayload): AppInfoPayload => {
     mapRuntime.resetHighlight();
     mapRuntime.refresh();
     return payload;
   };
   const history = scope.run(() => useAppHistory({
-    statistics: { visible: statisticsVisible },
     search: {
       visible: searchSession.showSearchModal,
       close: searchSession.closeSearchModal,
@@ -76,7 +74,7 @@ function createHistoryHarness() {
   }))!;
 
   return {
-    history, scope, searchSession, statisticsVisible, routeDetailLevel, mapRuntime,
+    history, scope, searchSession, routeDetailLevel, mapRuntime,
     setPresenter: (next: typeof present) => { present = next; },
     getRefreshes: () => refreshes, getResets: () => resets,
   };
@@ -267,66 +265,62 @@ test('info history navigation crosses search drafts and keeps dismissal at the d
 });
 
 // 统计历史
-test('statistics history returns from ranking details and preserves the search draft', async () => {
+test('statistics tab history returns from ranking details and preserves the search draft', async () => {
   const harness = createHistoryHarness();
   try {
-    harness.statisticsVisible.value = true;
-    harness.history.rememberStatisticsPanelBeforeInfoTransition();
+    harness.searchSession.searchTab.value = 'statistics';
+    harness.history.rememberSearchPanelBeforeInfoTransition();
     const selected: AppInfoPayload = { mode: 'text', text: '排行中的车次详情' };
     harness.history.setInfo(selected);
     await nextTick();
-    assert.equal(harness.statisticsVisible.value, false);
     assert.equal(harness.searchSession.showSearchModal.value, false);
 
     harness.history.goInfoBack();
     await nextTick();
-    assert.equal(harness.statisticsVisible.value, true);
-    assert.strictEqual(harness.history.info.value, selected, 'statistics overlays the current detail');
-    assert.equal(harness.getRefreshes(), 0, 'opening statistics must not redraw the selected route');
+    assert.equal(harness.searchSession.showSearchModal.value, true);
+    assert.equal(harness.searchSession.searchTab.value, 'statistics');
+    assert.equal(harness.searchSession.inputUnifiedSearch.value, '甲站,乙站,');
+    assert.strictEqual(harness.history.info.value, selected, 'restoring statistics tab overlays the current detail');
+    assert.equal(harness.getRefreshes(), 0, 'opening statistics tab must not redraw the selected route');
+
     harness.history.goInfoForward();
     await nextTick();
-    assert.equal(harness.statisticsVisible.value, false);
+    assert.equal(harness.searchSession.showSearchModal.value, false);
     assert.strictEqual(harness.history.info.value, selected);
-
-    harness.history.goInfoBack();
-    harness.history.goInfoBack();
-    await nextTick();
-    assert.equal(harness.statisticsVisible.value, false);
-    assert.equal(harness.searchSession.showSearchModal.value, true);
-    assert.equal(harness.searchSession.inputUnifiedSearch.value, '甲站,乙站,');
   } finally {
     harness.scope.stop();
   }
 });
 
-test('statistics history truncates a previous ranking selection when another entry is selected', async () => {
+test('statistics tab history truncates a previous ranking selection when another entry is selected', async () => {
   const harness = createHistoryHarness();
   try {
-    harness.searchSession.showSearchModal.value = false;
-    harness.statisticsVisible.value = true;
-    harness.history.rememberStatisticsPanelBeforeInfoTransition();
+    harness.searchSession.searchTab.value = 'statistics';
+    harness.history.rememberSearchPanelBeforeInfoTransition();
     harness.history.setInfo({ mode: 'text', text: '第一个车次' });
     await nextTick();
     harness.history.goInfoBack();
     await nextTick();
-    harness.history.rememberStatisticsPanelBeforeInfoTransition();
+    harness.history.rememberSearchPanelBeforeInfoTransition();
     const station: AppInfoPayload = { mode: 'text', text: '另一个车站' };
     harness.history.setInfo(station);
     await nextTick();
     assert.equal(harness.history.canGoInfoForward.value, false);
     harness.history.goInfoBack();
     await nextTick();
-    assert.equal(harness.statisticsVisible.value, true);
+    assert.equal(harness.searchSession.showSearchModal.value, true);
+    assert.equal(harness.searchSession.searchTab.value, 'statistics');
     assert.equal(harness.history.canGoInfoBack.value, false, 'returning and selecting must not duplicate statistics entries');
 
-    harness.statisticsVisible.value = false;
+    harness.searchSession.showSearchModal.value = false;
     await nextTick();
     assert.strictEqual(harness.history.info.value, station);
     assert.equal(harness.history.canGoInfoBack.value, true);
     assert.equal(harness.history.canGoInfoForward.value, false, 'closing restored statistics keeps the displayed detail cursor');
     harness.history.goInfoBack();
     await nextTick();
-    assert.equal(harness.statisticsVisible.value, true);
+    assert.equal(harness.searchSession.showSearchModal.value, true);
+    assert.equal(harness.searchSession.searchTab.value, 'statistics');
   } finally {
     harness.scope.stop();
   }

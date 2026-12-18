@@ -46,8 +46,7 @@
         :select-train-date="selectTrainDate"
       />
 
-      <DataSourcesPanel ref="dataSourcesPanelRef" v-model:statistics-visible="showStatistics" :trains="statisticsTrains" :synthetic-data="syntheticData"
-        @select-train="showStatisticsTrain" @select-station="showStatisticsStation" />
+      <DataSourcesPanel ref="dataSourcesPanelRef" :synthetic-data="syntheticData" />
 
       <div class="map-scale-slot" data-map-scale-slot></div>
 
@@ -118,7 +117,11 @@ import { refreshInfoPayloadForDate } from './features/info/refreshInfoForDate.ts
 import { useInfoCardsViewModel } from './features/info/useInfoCardsViewModel.ts';
 import { useSearchOverlayViewModel } from './features/search/useSearchOverlayViewModel.ts';
 import { createAppServices } from './app/services/appServices.ts';
-import { getTrainServiceFilterGroups } from './presentation/trainService.ts';
+import {
+  getTrainServiceFilterGroups,
+  isLegacyCrFilterDate,
+  reconcileTrainServiceFilterForEra,
+} from './presentation/trainService.ts';
 import type { FocusHighlightInsets, MapFeatureAction } from './map/ports.ts';
 import type { TemporaryRailgoComparison } from './presentation/temporaryRailgoComparison.ts';
 import 'ol/ol.css';
@@ -142,7 +145,6 @@ interface MapOverlayBoundsExpose {
 
 const mapElementRef = ref<HTMLElement | null>(null);
 const dataSourcesPanelRef = ref<{ open: () => void } | null>(null);
-const showStatistics = ref(false);
 const colorLegendPanelRef = ref<MapOverlayBoundsExpose | null>(null);
 const layerControlsPanelRef = ref<MapOverlayBoundsExpose | null>(null);
 const {
@@ -267,7 +269,6 @@ const {
   canGoInfoBack,
   canGoInfoForward,
   rememberSearchPanelBeforeInfoTransition,
-  rememberStatisticsPanelBeforeInfoTransition,
   disableSearchModalRestore,
   closeSearchModalForInfoTransition,
   setInfo,
@@ -279,7 +280,6 @@ const {
   setRouteDetailLevel,
   rehighlightCurrentRoute,
 } = useAppHistory({
-  statistics: { visible: showStatistics },
   search: {
     visible: searchSession.showSearchModal,
     close: searchSession.closeSearchModal,
@@ -315,16 +315,10 @@ const {
   showTrain,
   searchTrainInline,
   showRandomTrain,
+  trainTableMouseEnterHandler,
+  stationHoverMouseEnterHandler,
+  trainTableMouseLeaveHandler,
 } = searchActions;
-
-function showStatisticsTrain(trainId: string): void {
-  rememberStatisticsPanelBeforeInfoTransition();
-  void showTrain(trainId, true);
-}
-function showStatisticsStation(stationId: string): void {
-  rememberStatisticsPanelBeforeInfoTransition();
-  showStation([[stationId]]);
-}
 
 const transferActions = useTransferActions({
   coreService,
@@ -351,6 +345,7 @@ const {
 
 const searchPanelActions = useSearchPanelModel({
   isTrainsReady: () => trainsReady.value,
+  getTrainServiceFilterGroups: () => trainServiceFilterGroups.value,
   searchSession,
   disableSearchModalRestore,
   rememberSearchPanelBeforeInfoTransition,
@@ -360,6 +355,14 @@ const searchPanelActions = useSearchPanelModel({
   showRouteCalc,
   showRandomTrain,
   calcTransfer,
+  showStatisticsTrain: (trainId) => showTrain(trainId, true),
+  showStatisticsStation: (stationId) => showStation([[stationId]]),
+  hoverStatisticsTrain: trainTableMouseEnterHandler,
+  hoverStatisticsStation: stationHoverMouseEnterHandler,
+  clearStatisticsHover: () => {
+    trainTableMouseLeaveHandler();
+    rehighlightCurrentRoute();
+  },
   calcArrivalTime,
   cancelArrivalTime,
 });
@@ -514,7 +517,17 @@ const statisticsTrains = computed(() => {
   void trainsRevision.value;
   return trainsReady.value ? coreService.get()?.trains ?? null : null;
 });
-const trainServiceFilterGroups = computed(() => getTrainServiceFilterGroups(statisticsTrains.value?.trainsMap.values()));
+const trainServiceFilterGroups = computed(() => (
+  getTrainServiceFilterGroups(statisticsTrains.value?.trainsMap.values(), activeTrainDate.value)
+));
+
+watch(activeTrainDate, (nextDate, prevDate) => {
+  if (isLegacyCrFilterDate(nextDate) === isLegacyCrFilterDate(prevDate)) return;
+  const nextGroups = trainServiceFilterGroups.value;
+  reconcileTrainServiceFilterForEra(randomTrainFliter.value, nextDate, nextGroups);
+  reconcileTrainServiceFilterForEra(transferCalcTrainLevel.value, nextDate, nextGroups);
+  reconcileTrainServiceFilterForEra(trainTableFliter.value, nextDate, nextGroups);
+});
 
 const {
   colorLegendEntries,
@@ -552,6 +565,7 @@ const {
 
 const searchOverlayViewModel = useSearchOverlayViewModel({
   trainsReady,
+  statisticsTrains,
   trainServiceFilterGroups,
   dateState: {
     activeTrainDate,

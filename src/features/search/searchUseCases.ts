@@ -348,6 +348,7 @@ function buildTrainAlternateScheduleItem(params: {
   const trainTypeLabel = getTrainServiceLabel(
     { ...variant, filterKeys: [...(variant.filterKeys || [])] },
     trainTableFilter,
+    activeDate,
   );
   const operatingDates = variant.serviceOperatingDates ?? [];
   const operatingDateSummary = formatOperatingDateSummary(operatingDates, availableDates) || '其他开行日期';
@@ -410,6 +411,7 @@ export function buildTrainSearchResult(params: {
       const trainTypeLabel = getTrainServiceLabel(
         { ...candidate, filterKeys: [...(candidate.filterKeys || [])] },
         trainTableFilter,
+        activeDate,
       );
       const operatingDateSummary = formatOperatingDateSummary(candidate.serviceOperatingDates, availableDates);
       return {
@@ -438,7 +440,11 @@ export function buildTrainSearchResult(params: {
   }
 
   const train = candidates[0]!;
-  const trainTypeLabel = getTrainServiceLabel({ ...train, filterKeys: [...(train.filterKeys || [])] }, trainTableFilter);
+  const trainTypeLabel = getTrainServiceLabel(
+    { ...train, filterKeys: [...(train.filterKeys || [])] },
+    trainTableFilter,
+    activeDate,
+  );
   const routeResolution = resolveTrainRouteResult({ core, train, trainReference: train.id });
   if (!routeResolution.routeResult) {
     return {

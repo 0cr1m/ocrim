@@ -1,6 +1,5 @@
-import type { TransferRouteIdMode } from '../../../core/index.ts';
+import type { TrainFilterMap, TrainsCore, TransferRouteIdMode } from '../../../core/index.ts';
 import { computed } from 'vue';
-import type { TrainFilterMap } from '../../../core/index.ts';
 import { TRAIN_SERVICE_FILTER_GROUPS, type TrainServiceFilterGroup } from '../../presentation/trainService.ts';
 import type { SearchPanelActions } from './useSearchPanelModel.ts';
 import type { ArrivalTimeCalculationState } from '../transfer/arrivalTimeChart.ts';
@@ -33,6 +32,7 @@ interface SearchOverlayDateState {
 
 interface SearchOverlayViewModelParams {
   trainsReady?: RefLike<boolean>;
+  statisticsTrains?: RefLike<TrainsCore | null>;
   trainServiceFilterGroups?: RefLike<readonly TrainServiceFilterGroup[]>;
   dateState?: SearchOverlayDateState;
   searchSession: {
@@ -74,6 +74,7 @@ export function useSearchOverlayViewModel(params: SearchOverlayViewModelParams) 
 
   return computed(() => ({
     trainsReady: params.trainsReady?.value ?? true,
+    statisticsTrains: params.statisticsTrains?.value ?? null,
     trainServiceFilterGroups: params.trainServiceFilterGroups?.value ?? TRAIN_SERVICE_FILTER_GROUPS,
     activeTrainDate: params.dateState?.activeTrainDate?.value ?? null,
     defaultTrainDate: params.dateState?.defaultTrainDate?.value ?? null,

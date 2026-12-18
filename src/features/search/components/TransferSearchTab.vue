@@ -57,31 +57,12 @@
 
       <div class="form-item">
         <span class="form-label">列车类型</span>
-        <div class="filter-row-letters">
-          <div
-            v-for="group in trainServiceFilterGroups"
-            :key="group.networkKey"
-            class="filter-group"
-          >
-            <button class="filter-btn-pill group-label"
-              :class="{ active: isTrainFilterActive(transferCalcTrainLevel, group.networkKey) }"
-              @click="toggleTransferCalcTrainFilterKey(group.networkKey)">{{ getTrainFilterLabel(transferCalcTrainLevel, group.networkKey) }}</button>
-            <div v-if="group.rows.length" class="filter-subgroup">
-              <div v-for="(row, rowIndex) in group.rows" :key="rowIndex" class="subgroup-row">
-                <button
-                  v-for="key in row.keys"
-                  :key="key"
-                  :class="[
-                    row.variant === 'circle' ? 'filter-btn-circle' : 'filter-btn-pill',
-                    { active: isTrainFilterActive(transferCalcTrainLevel, key) },
-                  ]"
-                  :title="getTrainFilterLabel(transferCalcTrainLevel, key)"
-                  @click="toggleTransferCalcTrainFilterKey(key)"
-                >{{ getTrainFilterLabel(transferCalcTrainLevel, key) }}</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <TrainServiceFilterSelector
+          :groups="trainServiceFilterGroups"
+          :filter-map="transferCalcTrainLevel"
+          :toggle-key="toggleTransferCalcTrainFilterKey"
+          :active-date="filterDate ?? activeTrainDate"
+        />
       </div>
 
       <div class="params-grid transfer-constraints-grid">
@@ -182,9 +163,8 @@
 import { formatTime } from '../../../shared/formatters.ts';
 import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import SearchInput from './SearchInput.vue';
+import TrainServiceFilterSelector from './TrainServiceFilterSelector.vue';
 import type { UnifiedSearchSuggestion } from '../searchSuggestions.ts';
-
-import { getTrainFilterLabel, isTrainFilterActive } from './trainFilterViewHelpers.ts';
 
 import type { TrainServiceFilterGroup } from '../../../presentation/trainService.ts';
 
@@ -220,6 +200,7 @@ interface TransferSearchTabProps {
   arrivalTimeBusy: boolean;
   arrivalTimeProgress: number;
   arrivalTimeError: string;
+  filterDate?: string | null;
   activeTrainDate?: string | null;
   defaultTrainDate?: string | null;
   isDatePickerOpen?: boolean;
@@ -231,6 +212,7 @@ interface TransferSearchTabProps {
 
 const props = withDefaults(defineProps<TransferSearchTabProps>(), {
   trainsReady: true,
+  filterDate: null,
   activeTrainDate: null,
   defaultTrainDate: null,
   isDatePickerOpen: false,

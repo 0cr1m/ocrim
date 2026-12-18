@@ -18,11 +18,7 @@ interface SearchPanelHistoryEntry<Snapshot> {
   snapshot: Snapshot;
 }
 
-interface StatisticsPanelHistoryEntry {
-  kind: 'statistics-panel';
-}
-
-type AppHistoryEntry<Snapshot> = AppInfoPayload | SearchPanelHistoryEntry<Snapshot> | StatisticsPanelHistoryEntry;
+type AppHistoryEntry<Snapshot> = AppInfoPayload | SearchPanelHistoryEntry<Snapshot>;
 type RouteLikeInfoPayload = InfoRoutePayload | InfoTrainPayload;
 
 /** 表单拥有者提供捕获、比较和恢复；历史协调不读取表单字段。 */
@@ -37,7 +33,6 @@ export interface SearchHistoryPort<Snapshot> {
 
 interface AppHistoryParams<Snapshot> {
   search: SearchHistoryPort<Snapshot>;
-  statistics?: { visible: AnyRef<boolean> };
   routeDetailLevel: AnyRef<number>;
   clearSelection: () => void;
   /** 展示已有载荷并返回可刷新后的载荷；不得写入历史或调用查询 UI 动作。 */
@@ -49,13 +44,13 @@ function isRouteLikeInfoPayload(payload: AppInfoPayload): payload is RouteLikeIn
 }
 
 /**
- * 功能：封装详情历史、搜索快照和统计弹窗返回入口。
+ * 功能：封装详情历史和搜索快照返回入口。
  * 副作用：
  * - 更新 `info`、搜索表单 ref 和历史栈；
  * - 恢复历史项时可能重置地图高亮并调用地图展示动作。
  */
 export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
-  const { search, statistics, routeDetailLevel, clearSelection, restoreInfo } = params;
+  const { search, routeDetailLevel, clearSelection, restoreInfo } = params;
   const { visible: showSearchModal, close: closeSearchModal } = search;
 
   const info = shallowRef<AppInfoPayload>({
@@ -71,7 +66,7 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
   ));
   const hasInfoContent = computed(() => hasDisplayableInfoContent(info.value));
 
-  // 搜索或统计覆盖详情时，保留底下详情对应的历史位置。
+  // 搜索面板覆盖详情时，保留底下详情对应的历史位置。
   let displayedInfoHistoryIndex = -1;
 
   /**
@@ -82,9 +77,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
    */
   const isSearchPanelHistoryEntry = (entry: AppHistoryEntry<Snapshot> | undefined): entry is SearchPanelHistoryEntry<Snapshot> => (
     entry !== undefined && 'kind' in entry && entry.kind === 'search-panel'
-  );
-  const isStatisticsPanelHistoryEntry = (entry: AppHistoryEntry<Snapshot> | undefined): entry is StatisticsPanelHistoryEntry => (
-    entry !== undefined && 'kind' in entry && entry.kind === 'statistics-panel'
   );
   const isInfoHistoryEntry = (entry: AppHistoryEntry<Snapshot> | undefined): entry is AppInfoPayload => (
     entry !== undefined && 'mode' in entry
@@ -97,14 +89,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
       infoHistoryIndex.value = displayedInfoHistoryIndex;
     }
   });
-  if (statistics) {
-    watch(statistics.visible, (visible) => {
-      if (visible || !isStatisticsPanelHistoryEntry(infoHistoryEntries.value[infoHistoryIndex.value])) return;
-      if (isInfoHistoryEntry(infoHistoryEntries.value[displayedInfoHistoryIndex])) {
-        infoHistoryIndex.value = displayedInfoHistoryIndex;
-      }
-    });
-  }
 
   /**
    * 功能：构建当前搜索面板的历史快照，用于从结果页回退。
@@ -145,21 +129,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
     pushSearchPanelHistoryEntry();
   };
 
-  /** 从统计排行进入详情前保留返回入口；统计组件自行保留展开和滚动状态。 */
-  const rememberStatisticsPanelBeforeInfoTransition = () => {
-    if (!statistics?.visible.value) return;
-    if (showSearchModal.value) {
-      pushSearchPanelHistoryEntry();
-      restoreSearchModalOnInfoClear.value = true;
-      closeSearchModal();
-    }
-    if (isStatisticsPanelHistoryEntry(infoHistoryEntries.value[infoHistoryIndex.value])) return;
-    const nextEntries = infoHistoryEntries.value.slice(0, infoHistoryIndex.value + 1);
-    nextEntries.push({ kind: 'statistics-panel' });
-    infoHistoryEntries.value = nextEntries;
-    infoHistoryIndex.value = nextEntries.length - 1;
-  };
-
   watch(routeDetailLevel, (level) => {
     if (isRouteLikeInfoPayload(info.value)) {
       info.value.routeDetailLevel = level;
@@ -188,7 +157,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
    * @returns {void}
    */
   const setInfo = (payload: AppInfoPayload) => {
-    if (statistics) statistics.visible.value = false;
     if (showSearchModal.value) {
       pushSearchPanelHistoryEntry();
       restoreSearchModalOnInfoClear.value = true;
@@ -258,7 +226,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
 
   /** 功能：清空详情、历史和地图选择，并按进入详情前的状态恢复搜索面板。 */
   const clearInfo = () => {
-    if (statistics) statistics.visible.value = false;
     info.value = buildEmptyInfoTextPayload();
     clearInfoHistory();
     clearSelection();
@@ -280,11 +247,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
    */
   const restoreInfoHistoryEntry = (payload: AppHistoryEntry<Snapshot> | undefined) => {
     if (!payload) return;
-    if (statistics) statistics.visible.value = isStatisticsPanelHistoryEntry(payload);
-    if (isStatisticsPanelHistoryEntry(payload)) {
-      showSearchModal.value = false;
-      return;
-    }
     if (isSearchPanelHistoryEntry(payload)) {
       search.restoreSnapshot(payload.snapshot);
       restoreSearchModalOnInfoClear.value = false;
@@ -360,7 +322,6 @@ export function useAppHistory<Snapshot>(params: AppHistoryParams<Snapshot>) {
     canGoInfoBack,
     canGoInfoForward,
     rememberSearchPanelBeforeInfoTransition,
-    rememberStatisticsPanelBeforeInfoTransition,
     disableSearchModalRestore,
     closeSearchModalForInfoTransition,
     setInfo,

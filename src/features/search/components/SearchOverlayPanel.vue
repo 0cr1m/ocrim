@@ -45,10 +45,20 @@
       <button class="sidebar-btn" :class="{ active: model.searchTab === 'transfer' }" @click="model.setSearchTab('transfer')" title="公铁中转">
          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-route-icon lucide-route"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
       </button>
+      <button
+        class="sidebar-btn"
+        :class="{ active: model.searchTab === 'statistics' }"
+        :disabled="!model.trainsReady"
+        @click="model.setSearchTab('statistics')"
+        title="列车统计"
+        aria-label="列车统计"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chart-column-icon lucide-chart-column"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+      </button>
     </div>
 
     <!-- Content Area -->
-    <div class="search-content">
+    <div ref="searchContentRef" class="search-content">
       <div v-if="isSearchPage" class="search-page">
         <div class="search-modal-header">
           <h2 class="panel-title">搜索</h2>
@@ -89,6 +99,12 @@
             @submit="model.handleUnifiedSearch"
             @close="model.closeSearchModal"
           />
+          <p
+            v-if="model.trainsReady && !model.inputUnifiedSearch.trim() && !model.unifiedSearchError"
+            class="search-usage-hint"
+          >
+            输入车次查经停与线路，输入车站或城市查全部车次；添加多个站可查顺序直达。
+          </p>
           <slot name="loading-notice" />
         </div>
       </div>
@@ -100,6 +116,7 @@
         :train-service-filter-groups="model.trainServiceFilterGroups"
         :random-train-fliter="model.randomTrainFliter"
         :toggle-random-train-filter-key="model.toggleRandomTrainFilterKey"
+        :filter-date="model.activeTrainDate"
         :active-train-date="showCollapsedDateTrigger ? model.activeTrainDate : null"
         :default-train-date="model.defaultTrainDate"
         :is-date-picker-open="isSearchDatePickerOpen"
@@ -149,6 +166,7 @@
         :arrival-time-progress="model.arrivalTimeProgress"
         :arrival-time-error="model.arrivalTimeError"
         :trains-ready="model.trainsReady"
+        :filter-date="model.activeTrainDate"
         :active-train-date="showCollapsedDateTrigger ? model.activeTrainDate : null"
         :default-train-date="model.defaultTrainDate"
         :is-date-picker-open="isSearchDatePickerOpen"
@@ -157,23 +175,42 @@
         :toggle-date-picker="model.toggleDatePicker"
         :step-train-date="model.stepTrainDate"
       />
+      <TrainStatisticsTab
+        v-else-if="model.searchTab === 'statistics'"
+        :trains="model.statisticsTrains"
+        :close-search-modal="model.closeSearchModal"
+        :active-train-date="showCollapsedDateTrigger ? model.activeTrainDate : null"
+        :default-train-date="model.defaultTrainDate"
+        :is-date-picker-open="isSearchDatePickerOpen"
+        :can-step-train-date-prev="model.canStepTrainDatePrev"
+        :can-step-train-date-next="model.canStepTrainDateNext"
+        :toggle-date-picker="model.toggleDatePicker"
+        :step-train-date="model.stepTrainDate"
+        @hover-train="model.hoverStatisticsTrain"
+        @hover-station="model.hoverStatisticsStation"
+        @hover-leave="model.clearStatisticsHover"
+        @select-train="model.selectStatisticsTrain"
+        @select-station="model.selectStatisticsStation"
+      />
       <slot v-if="!isSearchPage" name="loading-notice" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import SearchInput from './SearchInput.vue';
 import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
 import RouteSearchTab from './RouteSearchTab.vue';
 import TrainSearchTab from './TrainSearchTab.vue';
+import TrainStatisticsTab from './TrainStatisticsTab.vue';
 import TransferSearchTab from './TransferSearchTab.vue';
 import type { SearchOverlayViewModel } from '../useSearchOverlayViewModel.ts';
 
 const props = defineProps<{ model: SearchOverlayViewModel }>();
 const isSearchPage = computed(() => props.model.searchTab === 'search');
 const unifiedSearchInputRef = ref<HTMLInputElement | null>(null);
+const searchContentRef = ref<HTMLElement | null>(null);
 const showCollapsedDateTrigger = computed(() => (
   props.model.trainsReady
   && Boolean(props.model.activeTrainDate)
@@ -182,6 +219,10 @@ const showCollapsedDateTrigger = computed(() => (
 const isSearchDatePickerOpen = computed(() => (
   props.model.showDatePicker && props.model.datePickerAnchor === 'search'
 ));
+
+watch(() => props.model.searchTab, () => {
+  if (searchContentRef.value) searchContentRef.value.scrollTop = 0;
+});
 
 /** 功能：保存统一搜索输入框供页签切换聚焦。副作用：同步会话的 DOM 引用。 */
 const bindUnifiedSearchInput = (input: HTMLInputElement | null) => {

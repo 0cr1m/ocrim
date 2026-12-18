@@ -681,33 +681,45 @@ async function verifyDataSourcesPanel(page: Page): Promise<void> {
   assert.equal(await page.$eval('.data-sources-trigger', element => getComputedStyle(element).display), 'none');
 }
 
-/** i 菜单中的统计入口可在窄屏和离线页面访问，并正确展示当前 Core 的统计结果。 */
+/** 搜索面板底部的列车统计页签可在窄屏和离线页面访问，并适配单列紧凑布局展示统计结果。 */
 async function verifyTrainStatisticsPanel(page: Page): Promise<void> {
-  const toggle = '#map-container .ol-attribution button';
-  assert.equal(await page.$eval('.train-statistics-trigger', element => getComputedStyle(element).display), 'none');
-  await page.click(toggle);
-  await page.waitForSelector('.train-statistics-trigger:not(:disabled)', { visible: true });
-  assert.equal(await page.$eval('.train-statistics-trigger', element => {
-    const bounds = element.getBoundingClientRect();
-    return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight
-      && document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === element;
-  }), true, '统计入口被裁切或遮挡');
-  await page.click('.train-statistics-trigger');
-  await page.waitForSelector('#train-statistics-dialog[open]', { visible: true });
-  const content = await page.$eval('#train-statistics-dialog', element => ({
-    totals: [...element.querySelectorAll('.statistics-overview dd')].map(node => Number(node.textContent?.replaceAll(',', ''))),
-    metrics: [...element.querySelectorAll('.statistics-metric summary')].map(node => node.textContent),
-    stationRows: element.querySelectorAll('.statistics-stations .statistics-ranking-preview li').length,
-    networkRows: element.querySelectorAll('.statistics-network').length,
-    classificationsVisible: [...element.querySelectorAll('.statistics-network')].every(node => node.getBoundingClientRect().height > 0)
-      && element.querySelector('.statistics-types')?.closest('details') === null,
-    classificationCodes: [
-      [...element.querySelectorAll('.statistics-network')].map(node => node.getAttribute('data-network')),
-      ...[...element.querySelectorAll('.statistics-counts')].map(row => [...row.children].map(node => node.getAttribute('data-service-code'))),
-    ],
-    allCollapsed: [...element.querySelectorAll('details')].every(node => !node.open),
-    overflow: element.scrollWidth > element.clientWidth,
-  }));
+  assert.equal(await page.$('.train-statistics-trigger'), null, '右下角来源栏不再放置列车统计入口');
+  await page.click('.search-input-trigger');
+  await page.waitForSelector('.search-expanded-panel', { visible: true });
+  const statsButtonSelector = '.sidebar-btn[title="列车统计"]';
+  await page.waitForSelector(`${statsButtonSelector}:not(:disabled)`, { visible: true });
+  assert.equal(await page.$eval('.search-sidebar', (sidebar) => {
+    const buttons = [...sidebar.querySelectorAll<HTMLButtonElement>('.sidebar-btn')];
+    const last = buttons.at(-1);
+    const bounds = last?.getBoundingClientRect();
+    return Boolean(
+      last?.title === '列车统计'
+      && bounds
+      && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight
+      && last.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+    );
+  }), true, '列车统计入口应位于查询侧边栏最下方且未被裁切或遮挡');
+
+  await page.click(statsButtonSelector);
+  await page.waitForSelector('.statistics-tab .statistics-overview', { visible: true });
+  const content = await page.$eval('.search-expanded-panel', (panel) => {
+    const scrollContainer = panel.querySelector<HTMLElement>('.search-content')!;
+    return {
+      totals: [...panel.querySelectorAll('.statistics-overview dd')].map(node => Number(node.textContent?.replaceAll(',', ''))),
+      metrics: [...panel.querySelectorAll('.statistics-metric summary')].map(node => node.textContent),
+      stationRows: panel.querySelectorAll('.statistics-stations .statistics-ranking-list li').length,
+      networkRows: panel.querySelectorAll('.statistics-network').length,
+      classificationsVisible: [...panel.querySelectorAll('.statistics-network')].every(node => node.getBoundingClientRect().height > 0)
+        && panel.querySelector('.statistics-types')?.closest('details') === null,
+      classificationCodes: [
+        [...panel.querySelectorAll('.statistics-network')].map(node => node.getAttribute('data-network')),
+        ...[...panel.querySelectorAll('.statistics-counts')].map(row => [...row.children].map(node => node.getAttribute('data-service-code'))),
+      ],
+      allCollapsed: [...panel.querySelectorAll('details')].every(node => !node.open),
+      panelOverflow: panel.scrollWidth > panel.clientWidth,
+      contentOverflow: scrollContainer.scrollWidth > scrollContainer.clientWidth,
+    };
+  });
   assert.ok(content.totals[0]! > 0 && content.totals[1]! > 0 && content.totals[1]! <= content.totals[0]!);
   assert.ok(content.totals[2]! > 0);
   assert.deepEqual(content.metrics, ['停站数量', '换向次数', '运行时间', '运行里程', '平均速度', '区间速度']);
@@ -719,98 +731,135 @@ async function verifyTrainStatisticsPanel(page: Page): Promise<void> {
     assert.deepEqual(codes.filter(code => code && filterOrder.includes(code)), filterOrder.filter(code => codes.includes(code)), '车次分类应沿用筛选按钮顺序');
   }
   assert.equal(content.allCollapsed, true, '首次打开时各项排行应折叠');
-  assert.equal(content.overflow, false, '统计面板不应横向溢出');
+  assert.equal(content.panelOverflow, false, '统计面板不应横向溢出');
+  assert.equal(content.contentOverflow, false, '统计内容区不应横向溢出');
   assert.equal(await page.$eval('.statistics-stations summary', element => element.textContent), '车次数量');
-  assert.deepEqual(await page.$$eval('.statistics-stations .statistics-ranking-preview h5', headings => headings.map(node => node.textContent)), ['前10名']);
-  for (const rankingId of ['statistics-stopCount', 'statistics-reversalCount']) {
-    assert.deepEqual(await page.$$eval(`[data-ranking="${rankingId}"] .statistics-ranking-preview h5`, headings => headings.map(node => node.textContent)), ['普速前5名', '高速前5名']);
-  }
+  assert.equal(await page.$eval('.statistics-stations .statistics-ranking-card h5', node => node.textContent), '前10名');
+
+  // 点击 CR 前缀芯片（如 G）展开 1–10000 编号点阵，验证点阵尺寸、悬停读数与零横向溢出
+  const gChipSelector = '.statistics-network[data-network="CR"] .statistics-chip-btn[data-service-code="G"]';
+  await page.click(gChipSelector);
+  await page.waitForSelector('.train-number-matrix .matrix-canvas', { visible: true });
+  await page.waitForFunction(() => (
+    document.querySelector('.search-expanded-panel')?.getAnimations().every(animation => animation.playState === 'finished') === true
+  ));
+  assert.equal(await page.$eval(gChipSelector, element => element.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$eval('.search-content', element => element.scrollWidth <= element.clientWidth), true, '展开编号点阵后不应横向溢出');
+  const matrixCanvasBox = await page.$eval('.train-number-matrix .matrix-canvas', (canvas) => {
+    canvas.scrollIntoView({ block: 'nearest' });
+    const rect = canvas.getBoundingClientRect();
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+  });
+  assert.ok(matrixCanvasBox.width > 120 && matrixCanvasBox.height > 120);
+  // 悬停左上角第 1 号位（G1）应显示 G1 车次与起终点
+  await page.mouse.move(matrixCanvasBox.x + 1, matrixCanvasBox.y + 1);
+  await page.waitForFunction(() => (
+    document.querySelector('.matrix-readout')?.textContent?.includes('G1') === true
+  ));
+  assert.match(await page.$eval('.matrix-readout', element => element.textContent || ''), /G1/);
+  // 移出画布后清空悬停读数，再次点击 G 收起点阵
+  await page.mouse.move(0, 0);
+  await page.click(gChipSelector);
+  assert.equal(await page.$('.train-number-matrix'), null, '再次点击前缀芯片应收起编号点阵');
+
   for (const summary of await page.$$('.statistics-section summary')) await summary.click();
-  assert.equal(await page.$$eval('.statistics-ranking-columns:not(.statistics-ranking-single)', columns => columns.every(column => {
-    const [highest, lowest] = [...column.children].map(child => child.getBoundingClientRect());
-    return Boolean(highest && lowest && Math.abs(highest.top - lowest.top) < 1 && highest.right <= lowest.left);
-  })), true, '前后排行在手机和桌面上都应左右并列');
+
+  for (const rankingId of ['statistics-stopCount', 'statistics-reversalCount']) {
+    assert.deepEqual(
+      await page.$$eval(`[data-ranking="${rankingId}"] .statistics-side-tab`, tabs => tabs.map(node => node.textContent)),
+      ['普速', '高速']
+    );
+  }
+  assert.equal(await page.$$eval('.statistics-side-tabs', groups => groups.every((group) => {
+    const [left, right] = [...group.children].map(child => child.getBoundingClientRect());
+    return Boolean(left && right && Math.abs(left.top - right.top) < 1 && left.right <= right.left);
+  })), true, '窄屏切换标签应保持同行不重叠');
+
   const stationRanking = '.statistics-stations .statistics-rankings';
   assert.doesNotMatch(await page.$eval(stationRanking, element => element.textContent || ''), /普速|高速|最少/);
   const stationButton = await page.$(`${stationRanking} .statistics-expand`);
   for (const [index, expanded] of (stationButton ? [false, true, false] : [false]).entries()) {
     if (index > 0) await stationButton!.click();
     assert.equal(await page.$$eval(`${stationRanking} li`, entries => entries.length), Math.min(expanded ? 50 : 10, content.totals[2]!));
-    assert.equal(await page.$$eval(`${stationRanking} ol`, lists => lists.length), 1, '合并排行原位展开，不重复前10名');
-    assert.equal(await page.$eval(`${stationRanking} ol`, element => {
-      const entries = [...element.children], middle = Math.ceil(entries.length / 2);
+    assert.equal(await page.$$eval(`${stationRanking} ol`, lists => lists.length), 1, '车站排行应原位展开，不重复前10名');
+    assert.equal(await page.$eval(`${stationRanking} ol`, (element) => {
+      const entries = [...element.children];
       if (entries.length < 2) return true;
-      const first = entries[0]!.getBoundingClientRect(), right = entries[middle]!.getBoundingClientRect();
-      return right.left - first.right >= 19 && Math.abs(first.top - right.top) < 1
-        && entries[middle]!.querySelector('.statistics-position')?.textContent === String(middle + 1);
-    }), true, '合并排行应按列填充，前10名为1/6并列，前50名为1/26并列');
+      const first = entries[0]!.getBoundingClientRect(), second = entries[1]!.getBoundingClientRect();
+      return second.top > first.top && Math.abs(second.left - first.left) < 1;
+    }), true, '窄屏车站排行应采用单列纵向排布');
   }
+
   for (const rankingId of ['statistics-stopCount', 'statistics-durationMinutes-0']) {
     const ranking = `.statistics-rankings[data-ranking="${rankingId}"]`;
-    const buttons = await page.$$(`${ranking} .statistics-expand`);
-    const previewCounts = () => page.$$eval(`${ranking} .statistics-ranking-preview ol`, lists => lists.map(list => list.children.length));
-    const before = await previewCounts();
-    assert.ok(before.length === 2 && before.every(count => count <= 5));
+    const tabs = await page.$$(`${ranking} .statistics-side-tab`);
+    assert.equal(tabs.length, 2);
     const available = rankingId === 'statistics-durationMinutes-0'
       ? await page.$eval(ranking, element => Number(element.closest('.statistics-group')?.querySelector('h4 span')?.textContent?.replace(/\D/g, ''))) : null;
-    for (const button of buttons) {
-      const controls = await button.evaluate(element => element.getAttribute('aria-controls'));
-      assert.ok(controls);
-      await button.click();
-      await page.waitForSelector(`#${controls}`, { visible: true });
-      const expandedCount = await page.$$eval(`#${controls} li`, entries => entries.length);
-      if (available !== null) assert.equal(expandedCount, Math.min(50, available));
-      else assert.ok(expandedCount > 5 && expandedCount <= 50);
-      assert.deepEqual(await previewCounts(), before, '展开后仍保留上方的前5名预览');
-      assert.equal(await page.$$eval(`${ranking} .statistics-ranking-expanded`, elements => elements.length), 1, '展开任一侧时应自动收起另一侧');
-      for (const other of buttons) assert.equal(await other.evaluate(element => element.getAttribute('aria-expanded')), String(other === button));
-      assert.equal(await page.$eval(`#${controls}`, element => {
-        const preview = element.parentElement?.querySelector('.statistics-ranking-columns')?.getBoundingClientRect();
-        const entries = [...element.querySelectorAll('li')];
-        const middle = Math.ceil(entries.length / 2);
-        const [first, second, right] = [entries[0], entries[1], entries[middle]].map(node => node?.getBoundingClientRect());
-        return Boolean(preview && element.getBoundingClientRect().top >= preview.bottom && first && second && right
-          && second.top > first.top && Math.abs(second.left - first.left) < 1
-          && Math.abs(first.top - right.top) < 1 && right.left - first.right >= 19
-          && entries[middle]?.querySelector('.statistics-position')?.textContent === String(middle + 1));
-      }), true, '前50名应从上到下填满左列，再填右列（1 26 / 2 27），并留出列间距');
+    for (const tab of tabs) {
+      await tab.click();
+      assert.equal(await tab.evaluate(element => element.getAttribute('aria-selected')), 'true');
+      const initialCount = await page.$$eval(`${ranking} .statistics-ranking-list li`, entries => entries.length);
+      assert.ok(initialCount <= 5);
+      const expandButton = await page.$(`${ranking} .statistics-expand`);
+      if (expandButton) {
+        const controls = await expandButton.evaluate(element => element.getAttribute('aria-controls'));
+        assert.ok(controls);
+        await expandButton.click();
+        assert.equal(await expandButton.evaluate(element => element.getAttribute('aria-expanded')), 'true');
+        const expandedCount = await page.$$eval(`#${controls} li`, entries => entries.length);
+        if (available !== null) assert.equal(expandedCount, Math.min(50, available));
+        else assert.ok(expandedCount > 5 && expandedCount <= 50);
+        assert.equal(await page.$$eval(`${ranking} ol`, lists => lists.length), 1, '窄屏前50名应原位展开为单一列表');
+      }
     }
-    const activeButton = buttons.at(-1);
-    if (activeButton) {
-      await activeButton.click();
-      assert.equal(await activeButton.evaluate(element => element.getAttribute('aria-expanded')), 'false');
+    const lastExpand = await page.$(`${ranking} .statistics-expand`);
+    if (lastExpand && await lastExpand.evaluate(element => element.getAttribute('aria-expanded')) === 'true') {
+      await lastExpand.click();
+      assert.equal(await lastExpand.evaluate(element => element.getAttribute('aria-expanded')), 'false');
     }
-    assert.equal(await page.$$eval(`${ranking} .statistics-ranking-expanded`, elements => elements.length), 0);
   }
+
   assert.ok(await page.$$eval('.statistics-ranking-list li', entries => entries.length) > 0);
-  assert.equal(await page.$$eval('.statistics-primary', rows => rows.every(row => {
+  const firstRankingEntry = await page.$('.statistics-metric .statistics-entry-button');
+  if (firstRankingEntry) {
+    await firstRankingEntry.hover();
+    await page.mouse.move(0, 0);
+  }
+  assert.equal(await page.$$eval('.statistics-primary', rows => rows.every((row) => {
     const [name, value] = [...row.children].map(node => node.getBoundingClientRect());
     return Boolean(name && value && Math.abs(name.top - value.top) < 3 && name.right <= value.left);
   })), true, '名称与数量应保持同行');
-  assert.doesNotMatch(await page.$eval('#train-statistics-dialog', element => element.textContent || ''), /NaN|Infinity|undefined/);
-  assert.equal(await page.$eval('#train-statistics-dialog', element => element.scrollWidth <= element.clientWidth), true);
+  assert.doesNotMatch(await page.$eval('.statistics-tab', element => element.textContent || ''), /NaN|Infinity|undefined/);
+  assert.equal(await page.$eval('.search-content', element => element.scrollWidth <= element.clientWidth), true, '展开排行后不应横向溢出');
+
   const stationExpand = await page.$('.statistics-stations .statistics-expand[data-side="all"]');
   if (stationExpand) await stationExpand.click();
-  await page.keyboard.press('Escape');
-  await page.waitForSelector('#train-statistics-dialog', { hidden: true });
-  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('train-statistics-trigger')), true);
+  await page.click('button[aria-label="关闭搜索面板"]');
+  await page.waitForSelector('.search-expanded-panel', { hidden: true });
   if (stationExpand) {
-    await page.click('.train-statistics-trigger');
-    await page.waitForSelector('#train-statistics-dialog[open]', { visible: true });
+    await page.click('.search-input-trigger');
+    await page.waitForSelector(statsButtonSelector, { visible: true });
+    await page.click(statsButtonSelector);
+    await page.waitForSelector('.statistics-tab .statistics-overview', { visible: true });
     assert.equal(await page.$$eval('.statistics-section', elements => elements.every(element => !(element as HTMLDetailsElement).open)), true);
     assert.equal(await page.$eval('.statistics-stations .statistics-expand[data-side="all"]', element => element.getAttribute('aria-expanded')), 'false');
-    assert.ok(await page.$$eval('.statistics-stations .statistics-ranking-preview li', elements => elements.length) <= 10);
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('#train-statistics-dialog', { hidden: true });
+    assert.ok(await page.$$eval('.statistics-stations .statistics-ranking-list li', elements => elements.length) <= 10);
+    await page.click('button[aria-label="关闭搜索面板"]');
+    await page.waitForSelector('.search-expanded-panel', { hidden: true });
   }
-  await page.click(toggle);
-  await page.waitForSelector('#map-container .ol-attribution.ol-collapsed');
 }
 
 /** 全天到达图保留中转草稿，支持精确时间查看，曲线只使用下降段和竖直跳变。 */
 async function verifyTransferArrivalChart(page: Page, train: TrainQuery, inspectLayouts = false): Promise<void> {
   await page.click('.search-input-trigger');
   await page.click('.sidebar-btn[title="公铁中转"]');
+  // 合成离线夹具开行日期为 2026-10-01（< 2026-12-28），应沿用原版二级分类（动车/动集/普速）
+  assert.deepEqual(
+    await page.$$eval('.transfer-form .filter-group:first-child .subgroup-row:last-child button', elements => elements.map(element => element.textContent)),
+    ['动车', '动集', '普速'],
+    '12-28 之前日期在中转计算应沿用原版动车/动集/普速二级筛选',
+  );
   await page.click('.arrival-time-trigger');
   await page.waitForSelector('.arrival-time-error');
   assert.match(await page.$eval('.arrival-time-error', element => element.textContent || ''), /请输入起点和终点/);
@@ -1001,6 +1050,11 @@ async function verifyOfflineDateSwitch(page: Page, dataPaths: string[]): Promise
       '车次详情卡右上角不应重复放置日期按钮',
     );
     const clickTrainCalendarDate = async (date: string): Promise<void> => {
+      if (!(await page.$('.train-mini-calendar'))) {
+        await page.waitForSelector('button[aria-label="显示开行日期"]', { visible: true });
+        await page.click('button[aria-label="显示开行日期"]');
+        await page.waitForSelector('.train-mini-calendar', { visible: true });
+      }
       const cellSelector = `.train-mini-calendar .train-cal-cell[data-date="${date}"]`;
       if (!(await page.$(cellSelector))) {
         await page.waitForSelector('.train-mini-calendar-toggle', { visible: true });
@@ -1290,12 +1344,13 @@ test('train highlights show reference metrics and rebuild them after detail chan
     const before = await metrics();
     if (train.hasReference) assert.match(String(before), /平均偏差.*P95.*最大偏差/s);
     else assert.equal(before, null);
-    assert.ok(await page.$('.train-mini-calendar'), '默认应显示轻量开行日期区块');
+    assert.equal(await page.$('.train-mini-calendar'), null, '默认应折叠开行日期区块');
+    assert.equal(await page.$('.train-other-timetables'), null, '默认应一并折叠其他开行日期时刻表');
+    await page.click('button[aria-label="显示开行日期"]');
+    assert.ok(await page.$('.train-mini-calendar'), '点击显示后应展开开行日期区块');
     await page.click('button[aria-label="隐藏开行日期"]');
     assert.equal(await page.$('.train-mini-calendar'), null, '点击隐藏后应整体隐藏开行日期区块');
     assert.equal(await page.$('.train-other-timetables'), null, '点击隐藏后应一并隐藏其他开行日期时刻表');
-    await page.click('button[aria-label="显示开行日期"]');
-    assert.ok(await page.$('.train-mini-calendar'), '点击显示后应恢复开行日期区块');
     await page.click('.three-toggle button:first-child');
     assert.equal(await metrics(), before);
     await page.click('.train-heading-top .train-highlight-trigger');
@@ -1660,7 +1715,7 @@ test('progressive startup preserves map and form drafts through a background tra
     assert.equal(await page.$('.global-loading-overlay'), null);
     assert.ok(pendingRequest);
     await verifyDataSourcesPanel(page);
-    assert.equal(await page.$eval('.train-statistics-trigger', element => (element as HTMLButtonElement).disabled), true);
+    assert.equal(await page.$('.train-statistics-trigger'), null);
     assert.equal(await page.$eval('button[aria-label="切换火车图层显示"]', element => (element as HTMLButtonElement).disabled), true);
     assert.equal(await page.$eval('button[aria-label="随机车次"]', element => (element as HTMLButtonElement).disabled), true);
     await page.click('button[aria-label="打开图层面板"]');
@@ -1668,6 +1723,7 @@ test('progressive startup preserves map and form drafts through a background tra
     assert.deepEqual(await page.$$eval('[aria-label="最高速度线路范围"] button', elements => elements.map(element => (element as HTMLButtonElement).disabled)), [false, false, false]);
     await page.click('button[aria-label="关闭图层面板"]');
     await page.click('.search-input-trigger');
+    assert.equal(await page.$eval('.sidebar-btn[title="列车统计"]', element => (element as HTMLButtonElement).disabled), true);
     const searchInput = 'input[aria-label="输入车次号或车站名，可添加多个车站"]';
     await page.type(searchInput, train.origin);
     await page.waitForSelector('#unified-search-suggestions .type-station');
@@ -1685,13 +1741,13 @@ test('progressive startup preserves map and form drafts through a background tra
     assert.equal(await page.$eval('.modal-primary-btn', element => (element as HTMLButtonElement).disabled), false);
     await (pendingRequest as HTTPRequest).respond({ status: 503, body: 'temporary train failure' });
     await page.waitForSelector('.train-loading-notice.is-error');
-    assert.equal(await page.$eval('.train-statistics-trigger', element => (element as HTMLButtonElement).disabled), true);
+    assert.equal(await page.$eval('.sidebar-btn[title="列车统计"]', element => (element as HTMLButtonElement).disabled), true);
     assert.equal(await page.$('.global-loading-overlay'), null);
     assert.equal(await page.$$eval('#map .ol-viewport', elements => elements.length), 1);
     const mapReadyCount = await page.evaluate(() => performance.getEntriesByName('ocrim-map-ready').length);
     await page.click('.train-loading-notice button');
     await page.waitForFunction(() => Boolean(performance.getEntriesByName('ocrim-trains-ready').length));
-    assert.equal(await page.$eval('.train-statistics-trigger', element => (element as HTMLButtonElement).disabled), false);
+    assert.equal(await page.$eval('.sidebar-btn[title="列车统计"]', element => (element as HTMLButtonElement).disabled), false);
     assert.equal(await page.$('.train-loading-notice'), null);
     assert.equal(await page.evaluate(() => performance.getEntriesByName('ocrim-map-ready').length), mapReadyCount);
     await page.click('.sidebar-btn[title="搜索"]');

@@ -279,6 +279,17 @@ export function useSearchActions(params: SearchActionsParams) {
     highlightIfexist(trainId);
   };
 
+  const stationHoverMouseEnterHandler = (stationId: string): void => {
+    const core = coreService.get();
+    if (!core || !mapService.get()) return;
+    if (!core.rail.stationsById.has(stationId)) return;
+    mouseAt.value = stationId;
+    selectionPresentation.presentPath(
+      { paths: [], stops: [stationId], showDirectionArrow: false },
+      { reset: true },
+    );
+  };
+
   const trainTableMouseLeaveHandler = () => {
     const mapRuntime = mapService.get();
     if (!mapRuntime) return;
@@ -400,7 +411,7 @@ export function useSearchActions(params: SearchActionsParams) {
     if (!core?.trains || !mapService.get()) return;
     const selection = buildTrainPreviewSelection({ core, trainReference: trainId });
     if (!selection) return;
-    selectionPresentation.presentPathSelection(selection);
+    selectionPresentation.presentPathSelection(selection, { reset: true });
   };
 
   const showRouteCalc = (stops: string): void => {
@@ -557,6 +568,7 @@ export function useSearchActions(params: SearchActionsParams) {
     getMergedTimeline,
     railTimelineItems,
     trainTableMouseEnterHandler,
+    stationHoverMouseEnterHandler,
     trainTableMouseLeaveHandler,
     showRail,
     showWays,

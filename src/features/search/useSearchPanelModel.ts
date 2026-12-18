@@ -1,5 +1,9 @@
 import type { TransferRouteIdMode } from '../../../core/index.ts';
 import {
+  toggleTrainServiceFilterKey,
+  type TrainServiceFilterGroup,
+} from '../../presentation/trainService.ts';
+import {
   classifyUnifiedSearchInput,
 } from './stationSearchInput.ts';
 import type { SearchExecutionResult } from './types.ts';
@@ -11,6 +15,7 @@ type MaybeAsyncCommand = void | Promise<void>;
 
 interface SearchPanelModelParams {
   isTrainsReady?: () => boolean;
+  getTrainServiceFilterGroups?: () => readonly TrainServiceFilterGroup[];
   searchSession: {
     showSearchModal: RefLike<boolean>;
     searchTab: RefLike<string>;
@@ -40,6 +45,11 @@ interface SearchPanelModelParams {
   showRouteCalc: (input: string) => SearchCommand;
   showRandomTrain: () => MaybeAsyncCommand;
   calcTransfer: () => SearchCommand;
+  showStatisticsTrain?: (trainId: string) => MaybeAsyncCommand;
+  showStatisticsStation?: (stationId: string) => SearchCommand;
+  hoverStatisticsTrain?: (trainId: string) => void;
+  hoverStatisticsStation?: (stationId: string) => void;
+  clearStatisticsHover?: () => void;
   calcArrivalTime?: () => Promise<void>;
   cancelArrivalTime?: () => void;
 }
@@ -56,14 +66,14 @@ const createRefSetter = <T>(target: RefLike<T>) => (value: T) => {
 };
 
 /**
- * 功能：为带 `active` 字段的筛选项集合生成切换函数。
- * 副作用：原地切换目标筛选项的 `active` 状态。
- * @param {{ value: Record<string, { active?: boolean }> }} target
- * @returns {(key: string) => void}
+ * 功能：为三级车次筛选集合生成联动切换函数。
+ * 副作用：原地切换目标筛选项及其联动的上下级 `active` 状态。
  */
-const createActiveToggle = (target: RefLike<TrainFilterMap>) => (key: string) => {
-  if (!target.value[key]) return;
-  target.value[key].active = !target.value[key].active;
+const createHierarchicalFilterToggle = (
+  target: RefLike<TrainFilterMap>,
+  getGroups?: () => readonly TrainServiceFilterGroup[],
+) => (key: string) => {
+  toggleTrainServiceFilterKey(target.value, key, getGroups?.());
 };
 
 /**
@@ -161,8 +171,14 @@ export function useSearchPanelModel(params: SearchPanelModelParams) {
   const setInputTransferCrossStationSpeedKmh = createRefSetter(inputTransferCrossStationSpeedKmh);
   const setInputTransferCrossStationEnabled = createRefSetter(inputTransferCrossStationEnabled);
   const setInputTransferRouteIdMode = createRefSetter(inputTransferRouteIdMode);
-  const toggleRandomTrainFilterKey = createActiveToggle(randomTrainFliter);
-  const toggleTransferCalcTrainFilterKey = createActiveToggle(transferCalcTrainLevel);
+  const toggleRandomTrainFilterKey = createHierarchicalFilterToggle(
+    randomTrainFliter,
+    params.getTrainServiceFilterGroups,
+  );
+  const toggleTransferCalcTrainFilterKey = createHierarchicalFilterToggle(
+    transferCalcTrainLevel,
+    params.getTrainServiceFilterGroups,
+  );
 
   const fillUnifiedSearchInput = (value: string) => {
     setInputUnifiedSearch(value);
@@ -220,10 +236,48 @@ export function useSearchPanelModel(params: SearchPanelModelParams) {
     return result;
   };
 
+  const selectStatisticsTrain = (trainId: string) => {
+    if (params.isTrainsReady?.() === false) return;
+    rememberSearchPanelBeforeInfoTransition();
+    const result = params.showStatisticsTrain?.(trainId);
+    if (showSearchModal.value) {
+      closeSearchModalForInfoTransition();
+    }
+    return result;
+  };
+
+  const selectStatisticsStation = (stationId: string) => {
+    if (params.isTrainsReady?.() === false) return;
+    rememberSearchPanelBeforeInfoTransition();
+    params.showStatisticsStation?.(stationId);
+    if (showSearchModal.value) {
+      closeSearchModalForInfoTransition();
+    }
+  };
+
+  const hoverStatisticsTrain = (trainId: string) => {
+    if (params.isTrainsReady?.() === false) return;
+    params.hoverStatisticsTrain?.(trainId);
+  };
+
+  const hoverStatisticsStation = (stationId: string) => {
+    if (params.isTrainsReady?.() === false) return;
+    params.hoverStatisticsStation?.(stationId);
+  };
+
+  const clearStatisticsHover = () => {
+    params.clearStatisticsHover?.();
+  };
+
   return {
     openSearchModal: handleOpenSearchModal,
     closeSearchModal: handleCloseSearchModal,
     showRandomTrain: handleShowRandomTrain,
+    selectStatisticsTrain,
+    selectStatisticsStation,
+    hoverStatisticsTrain,
+    hoverStatisticsStation,
+    clearStatisticsHover,
     handleUnifiedSearch,
     fillUnifiedSearchInput,
     showRouteByInput,

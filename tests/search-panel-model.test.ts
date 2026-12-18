@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ref } from 'vue';
+import { createTrainServiceFilterPreset } from '../src/presentation/trainService.ts';
 import { useSearchPanelModel } from '../src/features/search/useSearchPanelModel.ts';
 import type { SearchExecutionResult } from '../src/features/search/types.ts';
 import {
@@ -25,6 +26,8 @@ function createSearchPanelHarness(options: SearchPanelHarnessOptions = {}) {
   const inputUnifiedSearch = ref(options.input || '');
   const unifiedSearchError = ref('');
   const showSearchModal = ref(true);
+  const randomTrainFliter = ref(createTrainServiceFilterPreset(true));
+  const transferCalcTrainLevel = ref(createTrainServiceFilterPreset(true));
   const model = useSearchPanelModel({
     isTrainsReady: () => options.ready?.value ?? true,
     searchSession: {
@@ -33,7 +36,7 @@ function createSearchPanelHarness(options: SearchPanelHarnessOptions = {}) {
       inputUnifiedSearch,
       unifiedSearchError,
       inputRoute: ref(''),
-      randomTrainFliter: ref({}),
+      randomTrainFliter,
       routeCalcLevel: ref('DC'),
       inputTransferFromStation: ref(''),
       inputTransferToStation: ref(''),
@@ -43,7 +46,7 @@ function createSearchPanelHarness(options: SearchPanelHarnessOptions = {}) {
       inputTransferCrossStationSpeedKmh: ref(30),
       inputTransferCrossStationEnabled: ref(true),
       inputTransferRouteIdMode: ref<'none' | 'city' | 'station'>('city'),
-      transferCalcTrainLevel: ref({}),
+      transferCalcTrainLevel,
       unifiedSearchInputRef: ref(null),
       openSearchModal: async () => { calls.push(['open']); },
       closeSearchModal: () => {
@@ -68,6 +71,11 @@ function createSearchPanelHarness(options: SearchPanelHarnessOptions = {}) {
     showRouteCalc: (input) => calls.push(['showRouteCalc', input]),
     showRandomTrain: () => { calls.push(['showRandomTrain']); },
     calcTransfer: () => calls.push(['calcTransfer']),
+    showStatisticsTrain: (trainId) => { calls.push(['showStatisticsTrain', trainId]); },
+    showStatisticsStation: (stationId) => { calls.push(['showStatisticsStation', stationId]); },
+    hoverStatisticsTrain: (trainId) => { calls.push(['hoverStatisticsTrain', trainId]); },
+    hoverStatisticsStation: (stationId) => { calls.push(['hoverStatisticsStation', stationId]); },
+    clearStatisticsHover: () => { calls.push(['clearStatisticsHover']); },
   });
 
   return {
@@ -75,6 +83,8 @@ function createSearchPanelHarness(options: SearchPanelHarnessOptions = {}) {
     inputUnifiedSearch,
     unifiedSearchError,
     showSearchModal,
+    randomTrainFliter,
+    transferCalcTrainLevel,
     model,
   };
 }
@@ -191,6 +201,10 @@ test('pending train data preserves drafts and panel visibility without executing
   await harness.model.handleUnifiedSearch();
   harness.model.calcTransferAndClose();
   harness.model.showRandomTrain();
+  harness.model.selectStatisticsTrain('CR:G1');
+  harness.model.selectStatisticsStation('S1');
+  harness.model.hoverStatisticsTrain('CR:G1');
+  harness.model.hoverStatisticsStation('S1');
   assert.deepEqual(harness.calls, []);
   assert.equal(harness.inputUnifiedSearch.value, 'G1');
   assert.equal(harness.showSearchModal.value, true);
@@ -201,4 +215,54 @@ test('pending train data preserves drafts and panel visibility without executing
   ready.value = true;
   await harness.model.handleUnifiedSearch();
   assert.ok(harness.calls.some(call => call[0] === 'searchTrainInline'));
+
+  harness.calls.length = 0;
+  harness.showSearchModal.value = true;
+  harness.model.selectStatisticsTrain('CR:G1');
+  assert.deepEqual(harness.calls, [
+    ['remember'],
+    ['showStatisticsTrain', 'CR:G1'],
+    ['closeForInfo'],
+  ]);
+
+  harness.calls.length = 0;
+  harness.showSearchModal.value = true;
+  harness.model.selectStatisticsStation('S1');
+  assert.deepEqual(harness.calls, [
+    ['remember'],
+    ['showStatisticsStation', 'S1'],
+    ['closeForInfo'],
+  ]);
+
+  harness.calls.length = 0;
+  harness.model.hoverStatisticsTrain('CR:G1');
+  harness.model.hoverStatisticsStation('S1');
+  harness.model.clearStatisticsHover();
+  assert.deepEqual(harness.calls, [
+    ['hoverStatisticsTrain', 'CR:G1'],
+    ['hoverStatisticsStation', 'S1'],
+    ['clearStatisticsHover'],
+  ]);
+});
+
+test('random train and transfer filter toggles synchronize CR tiers with their prefixes', () => {
+  const harness = createSearchPanelHarness();
+  harness.model.toggleRandomTrainFilterKey('DC');
+  assert.equal(harness.randomTrainFliter.value.DC?.active, false);
+  for (const key of ['X', 'G', 'T', 'K', 'C', 'S']) {
+    assert.equal(harness.randomTrainFliter.value[key]?.active, false);
+  }
+  harness.model.toggleRandomTrainFilterKey('DC');
+  for (const key of ['DC', 'X', 'G', 'T', 'K', 'C', 'S']) {
+    assert.equal(harness.randomTrainFliter.value[key]?.active, true);
+  }
+
+  harness.model.toggleTransferCalcTrainFilterKey('PS');
+  for (const key of ['PS', 'D', 'Z', 'N', 'V', 'Y', 'O']) {
+    assert.equal(harness.transferCalcTrainLevel.value[key]?.active, false);
+  }
+  harness.model.toggleTransferCalcTrainFilterKey('D');
+  assert.equal(harness.transferCalcTrainLevel.value.D?.active, true);
+  assert.equal(harness.transferCalcTrainLevel.value.PS?.active, true);
+  assert.equal(harness.transferCalcTrainLevel.value.Z?.active, false);
 });

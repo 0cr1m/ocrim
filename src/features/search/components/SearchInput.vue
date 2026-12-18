@@ -50,7 +50,7 @@
           :aria-activedescendant="activeSuggestionId"
           :aria-invalid="error ? 'true' : 'false'"
           :aria-errormessage="error ? `${id}-error` : ''"
-          :aria-describedby="error || !hasInput ? `${id}-feedback` : undefined"
+          :aria-describedby="error ? `${id}-feedback` : undefined"
           autocomplete="off"
           :placeholder="queuedStations.length ? nextPlaceholder : placeholder"
           @input="handleInput"
@@ -112,7 +112,7 @@
       </li>
     </ul>
     <div
-      v-if="error || !hasInput"
+      v-if="error"
       :id="`${id}-feedback`"
       class="unified-search-feedback"
       aria-live="polite"

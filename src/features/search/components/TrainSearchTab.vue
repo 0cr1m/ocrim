@@ -25,31 +25,12 @@
     </div>
 
     <div class="search-modal-filters">
-      <div class="filter-row-letters">
-        <div
-          v-for="group in trainServiceFilterGroups"
-          :key="group.networkKey"
-          class="filter-group"
-        >
-          <button class="filter-btn-pill group-label"
-            :class="{ active: isTrainFilterActive(randomTrainFliter, group.networkKey) }"
-            @click="toggleRandomTrainFilterKey(group.networkKey)">{{ getTrainFilterLabel(randomTrainFliter, group.networkKey) }}</button>
-          <div v-if="group.rows.length" class="filter-subgroup">
-            <div v-for="(row, rowIndex) in group.rows" :key="rowIndex" class="subgroup-row">
-              <button
-                v-for="key in row.keys"
-                :key="key"
-                :class="[
-                  row.variant === 'circle' ? 'filter-btn-circle' : 'filter-btn-pill',
-                  { active: isTrainFilterActive(randomTrainFliter, key) },
-                ]"
-                :title="getTrainFilterLabel(randomTrainFliter, key)"
-                @click="toggleRandomTrainFilterKey(key)"
-              >{{ getTrainFilterLabel(randomTrainFliter, key) }}</button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <TrainServiceFilterSelector
+        :groups="trainServiceFilterGroups"
+        :filter-map="randomTrainFliter"
+        :toggle-key="toggleRandomTrainFilterKey"
+        :active-date="filterDate ?? activeTrainDate"
+      />
     </div>
 
     <div style="display: flex; justify-content: flex-end;">
@@ -63,7 +44,7 @@
 
 <script setup lang="ts">
 import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
-import { getTrainFilterLabel, isTrainFilterActive } from './trainFilterViewHelpers.ts';
+import TrainServiceFilterSelector from './TrainServiceFilterSelector.vue';
 
 import type { TrainServiceFilterGroup } from '../../../presentation/trainService.ts';
 
@@ -76,6 +57,7 @@ interface TrainSearchTabProps {
   showRandomTrain: () => void;
   randomTrainFliter: TrainFilterMap;
   toggleRandomTrainFilterKey: (_key: string) => void;
+  filterDate?: string | null;
   activeTrainDate?: string | null;
   defaultTrainDate?: string | null;
   isDatePickerOpen?: boolean;
@@ -87,6 +69,7 @@ interface TrainSearchTabProps {
 
 withDefaults(defineProps<TrainSearchTabProps>(), {
   trainsReady: true,
+  filterDate: null,
   activeTrainDate: null,
   defaultTrainDate: null,
   isDatePickerOpen: false,

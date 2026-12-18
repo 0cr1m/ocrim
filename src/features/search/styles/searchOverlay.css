@@ -259,6 +259,17 @@
   flex-direction: column;
 }
 
+.search-page > .search-input-stack {
+  margin-top: 7px;
+}
+
+.search-usage-hint {
+  margin: 7px 2px 0 5px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
 :deep(.route-tabs-container) {
   display: flex;
   flex-wrap: wrap;
@@ -362,7 +373,9 @@
   color: #94a3b8;
   display: flex;
   align-items: center;
-  padding: 0 4px;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
 }
 
 :deep(.form-item) {
@@ -583,7 +596,38 @@
 :deep(.subgroup-row) {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
+}
+
+:deep(.subgroup-row.has-tier-label) {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+:deep(.subgroup-label) {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  background-color: #eff6ff;
+  color: #2563eb;
+  border-color: #dbeafe;
+}
+
+:deep(.subgroup-label.active) {
+  background-color: #2563eb;
+  color: white;
+  border-color: #2563eb;
+}
+
+:deep(.subgroup-children) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
 }
 
 @media (max-width: 767px) {
@@ -630,21 +674,51 @@
     padding-left: 4px;
   }
 
-  :deep(.subgroup-row:has(.filter-btn-circle)) {
+  :deep(.subgroup-row:not(.has-tier-label):has(.filter-btn-circle)) {
     flex-wrap: nowrap;
-    gap: 4px;
+    gap: 2px;
+  }
+
+  :deep(.subgroup-row.has-tier-label) {
+    gap: 5px;
+  }
+
+  :deep(.subgroup-label) {
+    padding: 4px 7px;
+  }
+
+  :deep(.subgroup-children) {
+    gap: 3px;
   }
 }
 
 @media (max-width: 359px) {
   :deep(.group-label) {
     min-width: 39px;
+    padding-inline: 6px;
   }
 
   :deep(.filter-subgroup) {
     padding-left: 4px;
   }
 
+  :deep(.subgroup-row:not(.has-tier-label):has(.filter-btn-circle)) {
+    gap: 1px;
+  }
+
+  :deep(.subgroup-row.has-tier-label) {
+    gap: 4px;
+  }
+
+  :deep(.subgroup-label) {
+    min-height: 22px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  :deep(.subgroup-children) {
+    gap: 2px;
+  }
 }
 
 @keyframes panelExpand {

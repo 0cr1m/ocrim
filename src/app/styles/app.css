@@ -593,8 +593,7 @@ body {
 #map-container.has-info-panel .ol-attribution,
 #map-container.has-info-panel .data-sources-trigger,
 body:has(#data-sources-dialog[open]) #map-container .ol-attribution,
-body:has(#data-sources-dialog[open]) .data-sources-trigger,
-body:has(#train-statistics-dialog[open]) #map-container .ol-attribution {
+body:has(#data-sources-dialog[open]) .data-sources-trigger {
   visibility: hidden;
   pointer-events: none;
 }

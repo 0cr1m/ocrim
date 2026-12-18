@@ -40,122 +40,126 @@
       </div>
     </div>
     <div
-      v-if="trainModelType || hasOperatingScheduleSection"
+      v-if="trainModelType"
       class="train-metrics train-metrics-secondary"
     >
-      <span v-if="trainModelType" class="metric-badge">{{ trainModelType }}</span>
+      <span class="metric-badge">{{ trainModelType }}</span>
+    </div>
+    <section v-if="hasOperatingScheduleSection" class="train-operating-section" aria-label="开行日期与时刻表">
       <button
-        v-if="hasOperatingScheduleSection"
         type="button"
         class="train-operating-toggle"
         :class="{ active: showOperatingSection }"
         :aria-expanded="showOperatingSection"
         :aria-label="showOperatingSection ? '隐藏开行日期' : '显示开行日期'"
-        :title="showOperatingSection ? '隐藏开行日期与其他时刻表' : '显示开行日期与其他时刻表'"
+        :title="showOperatingSection ? '收起开行日期与其他时刻表' : '展开开行日期与其他时刻表'"
         @click="showOperatingSection = !showOperatingSection"
       >
-        <svg viewBox="0 0 16 16" class="train-operating-toggle-icon" aria-hidden="true">
-          <rect x="2" y="3.25" width="12" height="10.75" rx="2" fill="none" stroke="currentColor" stroke-width="1.35" />
-          <path d="M5.25 1.75v2.5M10.75 1.75v2.5M2 6.5h12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-        </svg>
-        <span>开行日期</span>
-        <span class="train-mini-calendar-caret" :class="{ 'is-expanded': showOperatingSection }" aria-hidden="true">▾</span>
+        <span class="train-operating-toggle-main">
+          <svg viewBox="0 0 16 16" class="train-operating-toggle-icon" aria-hidden="true">
+            <rect x="2" y="3.25" width="12" height="10.75" rx="2" fill="none" stroke="currentColor" stroke-width="1.35" />
+            <path d="M5.25 1.75v2.5M10.75 1.75v2.5M2 6.5h12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+          <span class="train-operating-toggle-title">开行日期</span>
+          <span v-if="miniCalendar?.summaryLabel" class="train-operating-toggle-summary">{{ miniCalendar.summaryLabel }}</span>
+          <span v-if="otherTimetables.length > 0" class="train-operating-toggle-extra">+{{ otherTimetables.length }} 套</span>
+        </span>
+        <span class="train-operating-chevron" :class="{ 'is-expanded': showOperatingSection }" aria-hidden="true"></span>
       </button>
-    </div>
-    <template v-if="showOperatingSection">
-      <div v-if="miniCalendar" class="train-mini-calendar">
-        <div class="train-mini-calendar-header">
-          <div class="train-mini-calendar-heading">
-            <span class="train-mini-calendar-range">{{ miniCalendar.headerLabel }}</span>
-            <span class="train-mini-calendar-summary">{{ miniCalendar.summaryLabel }}</span>
-            <span v-if="miniCalendar.hasHiddenCarryOverOrigin" class="train-mini-calendar-carryover">含前日在途</span>
-          </div>
-          <button
-            v-if="miniCalendar.canExpand"
-            type="button"
-            class="train-mini-calendar-toggle"
-            :aria-expanded="showFullCalendar"
-            @click="showFullCalendar = !showFullCalendar"
-          >
-            {{ showFullCalendar ? '收起' : '展开' }}
-            <span class="train-mini-calendar-caret" :class="{ 'is-expanded': showFullCalendar }" aria-hidden="true">▾</span>
-          </button>
-        </div>
-        <div v-if="activeDate && queryDates.length === 0" class="train-mini-calendar-inactive">
-          当前查询日期（{{ activeDate }}）不按此时刻表开行
-        </div>
-        <div class="train-mini-calendar-weekdays" aria-hidden="true">
-          <span v-for="weekday in WEEKDAY_HEADERS" :key="weekday">{{ weekday }}</span>
-        </div>
-        <div class="train-mini-calendar-weeks" :class="{ 'is-expanded': showFullCalendar }">
-          <div v-for="(week, weekIndex) in miniCalendar.weeks" :key="weekIndex" class="train-mini-calendar-week">
+      <div v-if="miniCalendar && activeDate && queryDates.length === 0" class="train-mini-calendar-inactive">
+        当前查询日期（{{ activeDate }}）不按此时刻表开行
+      </div>
+      <div v-if="showOperatingSection" class="train-operating-body">
+        <div v-if="miniCalendar" class="train-mini-calendar">
+          <div class="train-mini-calendar-header">
+            <div class="train-mini-calendar-heading">
+              <span class="train-mini-calendar-range">{{ miniCalendar.headerLabel }}</span>
+              <span v-if="miniCalendar.hasHiddenCarryOverOrigin" class="train-mini-calendar-carryover">含前日在途</span>
+            </div>
             <button
-              v-for="cell in week"
-              :key="cell.date"
+              v-if="miniCalendar.canExpand"
               type="button"
-              class="train-cal-cell"
-              :class="{
-                'is-outside': !cell.inDatasetRange,
-                'is-operating': cell.isOperating,
-                'is-op-start': cell.isOperatingStart,
-                'is-op-end': cell.isOperatingEnd,
-                'is-in-transit': cell.isInTransitOrigin,
-                'is-query-date': cell.isQueryDate,
-                'is-interactive': cell.inDatasetRange && canSelectCalendarDate,
-              }"
-              :disabled="!cell.inDatasetRange || !canSelectCalendarDate"
-              :aria-current="cell.isQueryDate ? 'date' : undefined"
-              :title="cell.inDatasetRange && canSelectCalendarDate ? `${cell.tooltip}（点击切换到该日）` : cell.tooltip"
-              :data-date="cell.date"
-              @click="handleCalendarDateClick(cell.date, cell.inDatasetRange)"
+              class="train-mini-calendar-toggle"
+              :aria-expanded="showFullCalendar"
+              @click="showFullCalendar = !showFullCalendar"
             >
-              <span class="train-cal-day" :class="{ 'is-month-prefix': cell.showMonthPrefix }">
-                {{ cell.showMonthPrefix ? `${cell.month}/${cell.day}` : cell.day }}
-              </span>
-              <span class="train-cal-dot" :class="{ 'is-visible': cell.isQueryDate }" aria-hidden="true"></span>
+              {{ showFullCalendar ? '收起' : '展开' }}
+              <span class="train-mini-calendar-chevron" :class="{ 'is-expanded': showFullCalendar }" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="train-mini-calendar-weekdays" aria-hidden="true">
+            <span v-for="weekday in WEEKDAY_HEADERS" :key="weekday">{{ weekday }}</span>
+          </div>
+          <div class="train-mini-calendar-weeks" :class="{ 'is-expanded': showFullCalendar }">
+            <div v-for="(week, weekIndex) in miniCalendar.weeks" :key="weekIndex" class="train-mini-calendar-week">
+              <button
+                v-for="cell in week"
+                :key="cell.date"
+                type="button"
+                class="train-cal-cell"
+                :class="{
+                  'is-outside': !cell.inDatasetRange,
+                  'is-operating': cell.isOperating,
+                  'is-op-start': cell.isOperatingStart,
+                  'is-op-end': cell.isOperatingEnd,
+                  'is-in-transit': cell.isInTransitOrigin,
+                  'is-query-date': cell.isQueryDate,
+                  'is-interactive': cell.inDatasetRange && canSelectCalendarDate,
+                }"
+                :disabled="!cell.inDatasetRange || !canSelectCalendarDate"
+                :aria-current="cell.isQueryDate ? 'date' : undefined"
+                :title="cell.inDatasetRange && canSelectCalendarDate ? `${cell.tooltip}（点击切换到该日）` : cell.tooltip"
+                :data-date="cell.date"
+                @click="handleCalendarDateClick(cell.date, cell.inDatasetRange)"
+              >
+                <span class="train-cal-day" :class="{ 'is-month-prefix': cell.showMonthPrefix }">
+                  {{ cell.showMonthPrefix ? `${cell.month}/${cell.day}` : cell.day }}
+                </span>
+                <span class="train-cal-dot" :class="{ 'is-visible': cell.isQueryDate }" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-if="otherTimetables.length > 0" class="train-other-timetables">
+          <div class="train-other-timetables-title">
+            其他开行日期的不同时刻表（{{ otherTimetables.length }} 套）
+          </div>
+          <div class="train-other-timetables-list">
+            <button
+              v-for="variant in otherTimetables"
+              :key="variant.trainId"
+              type="button"
+              class="train-card train-other-timetable-card"
+              :class="{ highlight: mouseAt === variant.trainId }"
+              :data-train-id="variant.trainId"
+              @mouseenter="trainTableMouseEnterHandler(variant.trainId)"
+              @mouseleave="handleAlternateMouseLeave"
+              @click="showTrain(variant.trainId, true)"
+            >
+              <div class="train-other-timetable-top">
+                <span class="train-other-timetable-dates">{{ variant.operatingDateSummary }}</span>
+                <span v-if="variant.activeOnQueryDate" class="train-other-timetable-active-pill">
+                  {{ variant.queryDateSummary || '当日开行' }}
+                </span>
+              </div>
+              <div class="train-other-timetable-route">
+                <span>{{ normalizeDisplayName(variant.originStation) }}</span>
+                <span class="train-other-timetable-arrow">→</span>
+                <span>{{ normalizeDisplayName(variant.destinationStation) }}</span>
+              </div>
+              <div class="train-other-timetable-meta">
+                <span>
+                  {{ formatTime(variant.departTime) }} 开 — {{ formatTime(variant.arriveTime) }}<sup v-if="getRelativeDayOffset(variant.departTime, variant.arriveTime) > 0" class="train-other-timetable-day">+{{ getRelativeDayOffset(variant.departTime, variant.arriveTime) }}</sup> 到
+                </span>
+                <span>· {{ variant.stopCount }} 站</span>
+                <span>· {{ variant.durationShort }}</span>
+                <span v-if="variant.trainModelType">· {{ variant.trainModelType }}</span>
+              </div>
             </button>
           </div>
         </div>
       </div>
-      <div v-if="otherTimetables.length > 0" class="train-other-timetables">
-        <div class="train-other-timetables-title">
-          其他开行日期的不同时刻表（{{ otherTimetables.length }} 套）
-        </div>
-        <div class="train-other-timetables-list">
-          <button
-            v-for="variant in otherTimetables"
-            :key="variant.trainId"
-            type="button"
-            class="train-card train-other-timetable-card"
-            :class="{ highlight: mouseAt === variant.trainId }"
-            :data-train-id="variant.trainId"
-            @mouseenter="trainTableMouseEnterHandler(variant.trainId)"
-            @mouseleave="handleAlternateMouseLeave"
-            @click="showTrain(variant.trainId, true)"
-          >
-            <div class="train-other-timetable-top">
-              <span class="train-other-timetable-dates">{{ variant.operatingDateSummary }}</span>
-              <span v-if="variant.activeOnQueryDate" class="train-other-timetable-active-pill">
-                {{ variant.queryDateSummary || '当日开行' }}
-              </span>
-            </div>
-            <div class="train-other-timetable-route">
-              <span>{{ normalizeDisplayName(variant.originStation) }}</span>
-              <span class="train-other-timetable-arrow">→</span>
-              <span>{{ normalizeDisplayName(variant.destinationStation) }}</span>
-            </div>
-            <div class="train-other-timetable-meta">
-              <span>
-                {{ formatTime(variant.departTime) }} 开 — {{ formatTime(variant.arriveTime) }}<sup v-if="getRelativeDayOffset(variant.departTime, variant.arriveTime) > 0" class="train-other-timetable-day">+{{ getRelativeDayOffset(variant.departTime, variant.arriveTime) }}</sup> 到
-              </span>
-              <span>· {{ variant.stopCount }} 站</span>
-              <span>· {{ variant.durationShort }}</span>
-              <span v-if="variant.trainModelType">· {{ variant.trainModelType }}</span>
-            </div>
-          </button>
-        </div>
-      </div>
-    </template>
+    </section>
     <!-- TEMP_RAILGO_GEOMETRY：临时对照指标；距离采用地面球面距离。 -->
     <div v-if="temporaryRailgoComparison" class="temporary-railgo-comparison" title="100 米等距采样；P95 取双向较大值，覆盖率取双向较小值。红色标出最大偏离处。">
       <strong>RailGo 路径对照（临时）</strong>
@@ -240,7 +244,7 @@ const props = withDefaults(defineProps<InfoTrainCardProps>(), {
 });
 
 const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const;
-const showOperatingSection = ref(true);
+const showOperatingSection = ref(false);
 const showFullCalendar = ref(false);
 watch(() => props.operatingDates, () => {
   showFullCalendar.value = false;
@@ -286,52 +290,119 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
   margin-bottom: 0;
 }
 
-.train-operating-toggle {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border: 1px solid #dbe6ff;
-  border-radius: 5px;
-  background: #f8fafc;
-  color: #64748b;
-  font-size: 0.7em;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+.train-operating-section {
+  margin: 8px 0 4px;
+  border-top: 1px solid #eef2f6;
+  border-bottom: 1px solid #eef2f6;
 }
 
-.train-operating-toggle.active {
-  background: #eff6ff;
-  border-color: #bfdbfe;
-  color: #1d4ed8;
+.train-operating-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .train-operating-toggle:hover,
 .train-operating-toggle:focus-visible {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: #1d4ed8;
+  background: #f8fafc;
   outline: none;
 }
 
+.train-operating-toggle:focus-visible {
+  box-shadow: inset 0 0 0 1.5px #93c5fd;
+}
+
+.train-operating-toggle-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
 .train-operating-toggle-icon {
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   flex-shrink: 0;
+  color: #64748b;
+  transition: color 0.14s ease;
+}
+
+.train-operating-toggle.active .train-operating-toggle-icon,
+.train-operating-toggle:hover .train-operating-toggle-icon {
+  color: #2563eb;
+}
+
+.train-operating-toggle-title {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.train-operating-toggle-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.train-operating-toggle-extra {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #2563eb;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.train-operating-chevron {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-right: 1.5px solid #94a3b8;
+  border-bottom: 1.5px solid #94a3b8;
+  transform: translateY(-1px) rotate(45deg);
+  transition: transform 0.16s ease, border-color 0.14s ease;
+}
+
+.train-operating-toggle:hover .train-operating-chevron,
+.train-operating-toggle.active .train-operating-chevron {
+  border-color: #2563eb;
+}
+
+.train-operating-chevron.is-expanded {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.train-operating-body {
+  padding: 2px 0 8px;
 }
 
 .train-mini-calendar {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  margin: 8px 0 4px;
-  padding: 7px 0 8px;
-  border-top: 1px solid #eef2f6;
-  border-bottom: 1px solid #eef2f6;
+  margin: 0;
+  padding: 2px 0 0;
   background: transparent;
 }
 
@@ -353,17 +424,11 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 }
 
 .train-mini-calendar-range {
-  font-size: 12px;
-  font-weight: 700;
-  color: #1e293b;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.train-mini-calendar-summary {
-  font-size: 11px;
-  color: #64748b;
-  font-variant-numeric: tabular-nums;
 }
 
 .train-mini-calendar-carryover {
@@ -380,7 +445,7 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
 .train-mini-calendar-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 2px 5px;
   border: none;
   border-radius: 6px;
@@ -402,17 +467,22 @@ const trainDestinationName = computed(() => normalizeDisplayName(props.schedule[
   outline: none;
 }
 
-.train-mini-calendar-caret {
+.train-mini-calendar-chevron {
   display: inline-block;
-  font-size: 10px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-1px) rotate(45deg);
   transition: transform 0.16s ease;
 }
 
-.train-mini-calendar-caret.is-expanded {
-  transform: rotate(180deg);
+.train-mini-calendar-chevron.is-expanded {
+  transform: translateY(1.5px) rotate(225deg);
 }
 
 .train-mini-calendar-inactive {
+  padding: 0 4px 6px;
   color: #b45309;
   font-size: 11px;
   font-weight: 600;

@@ -57,29 +57,58 @@
       </div>
     </div>
     <section class="station-filters" aria-label="筛选列车">
-      <div v-if="Object.keys(trainTypeFilters.prefix).length || Object.keys(trainTypeFilters.level).length" class="station-train-type-filters">
-        <div v-if="Object.keys(trainTypeFilters.prefix).length" class="station-filter-options" role="group" aria-label="按车次前缀筛选列车">
+      <div v-if="hasStationTrainTypeFilters" class="station-train-type-filters">
+        <div v-if="stationTrainFilterLayout.tierRows.length" class="station-tier-inline-clip">
+          <div class="station-tier-inline">
+            <div
+              v-for="row in stationTrainFilterLayout.tierRows"
+              :key="`tier-${row.key}`"
+              class="station-tier-group"
+              role="group"
+              :aria-label="`按${getStationTierLabel(row)}车次筛选列车`"
+            >
+              <button
+                type="button"
+                class="filter-btn-pill station-tier-label"
+                :class="{ active: isStationTierActive(row) }"
+                :aria-pressed="isStationTierActive(row)"
+                @click="handleToggleStationTier(row)"
+              >{{ getStationTierLabel(row) }}</button>
+              <button
+                v-for="prefixKey in row.prefixKeys"
+                :key="`prefix-${prefixKey}`"
+                type="button"
+                class="filter-btn-circle"
+                :class="{ active: trainTypeFilters.prefix[prefixKey]?.active }"
+                :aria-pressed="trainTypeFilters.prefix[prefixKey]?.active"
+                :title="trainTypeFilters.prefix[prefixKey]?.label || ''"
+                @click="handleToggleStationPrefix(row, prefixKey)"
+              >{{ trainTypeFilters.prefix[prefixKey]?.label }}</button>
+            </div>
+          </div>
+        </div>
+        <div v-if="stationTrainFilterLayout.extraPrefixKeys.length" class="station-filter-options" role="group" aria-label="按车次前缀筛选列车">
           <button
-            v-for="(value, key) in trainTypeFilters.prefix"
+            v-for="key in stationTrainFilterLayout.extraPrefixKeys"
             :key="`prefix-${key}`"
             type="button"
             class="filter-btn-circle"
-            :class="{ active: value.active }"
-            :aria-pressed="value.active"
-            :title="value.label || ''"
-            @click="value.active = !value.active"
-          >{{ value.label }}</button>
+            :class="{ active: trainTypeFilters.prefix[key]?.active }"
+            :aria-pressed="trainTypeFilters.prefix[key]?.active"
+            :title="trainTypeFilters.prefix[key]?.label || ''"
+            @click="trainTypeFilters.prefix[key]!.active = !trainTypeFilters.prefix[key]!.active"
+          >{{ trainTypeFilters.prefix[key]?.label }}</button>
         </div>
-        <div v-if="Object.keys(trainTypeFilters.level).length" class="station-filter-options" role="group" aria-label="按列车类型筛选列车">
+        <div v-if="stationTrainFilterLayout.otherLevelKeys.length" class="station-filter-options" role="group" aria-label="按列车类型筛选列车">
           <button
-            v-for="(value, key) in trainTypeFilters.level"
+            v-for="key in stationTrainFilterLayout.otherLevelKeys"
             :key="`level-${key}`"
             type="button"
             class="filter-btn-pill"
-            :class="{ active: value.active }"
-            :aria-pressed="value.active"
-            @click="value.active = !value.active"
-          >{{ value.label }}</button>
+            :class="{ active: trainTypeFilters.level[key]?.active }"
+            :aria-pressed="trainTypeFilters.level[key]?.active"
+            @click="trainTypeFilters.level[key]!.active = !trainTypeFilters.level[key]!.active"
+          >{{ getStationLevelLabel(key) }}</button>
         </div>
       </div>
       <template v-if="tableInfo.tableMode === 'station' && tableInfo.stationDirectionFilters?.length">
@@ -329,6 +358,14 @@ import {
 import type {
   InfoTablePayload,
 } from '../../../presentation/infoTypes.ts';
+import {
+  buildStationTrainFilterLayout,
+  getTrainServiceOptionLabel,
+  isStationTrainFilterTierActive,
+  toggleStationTrainFilterPrefix,
+  toggleStationTrainFilterTier,
+  type StationTrainFilterTierRow,
+} from '../../../presentation/trainService.ts';
 import type { TrainFilterMap } from '../../../../core/index.ts';
 import type {
   StationDirectionFilterGroup, StationDirectionFilterKey, StationDirectionFilterOption, StationTableRow, StationTableSortField,
@@ -395,6 +432,29 @@ const directionLabels: Record<StationDirectionFilterKey, string> = {
 const getDirectionLabel = (key: StationDirectionFilterKey): string => directionLabels[key];
 
 const stationQueryCityLines = computed(() => getStationQueryCityLines(props.tableInfo));
+const stationTrainFilterLayout = computed(() => (
+  buildStationTrainFilterLayout(props.trainTypeFilters, props.activeTrainDate)
+));
+const hasStationTrainTypeFilters = computed(() => (
+  stationTrainFilterLayout.value.tierRows.length > 0
+  || stationTrainFilterLayout.value.extraPrefixKeys.length > 0
+  || stationTrainFilterLayout.value.otherLevelKeys.length > 0
+));
+const getStationTierLabel = (row: StationTrainFilterTierRow): string => (
+  getTrainServiceOptionLabel(row.levelKey ?? row.key, props.activeTrainDate, props.trainTypeFilters.level)
+);
+const getStationLevelLabel = (key: string): string => (
+  getTrainServiceOptionLabel(key, props.activeTrainDate, props.trainTypeFilters.level)
+);
+const isStationTierActive = (row: StationTrainFilterTierRow): boolean => (
+  isStationTrainFilterTierActive(props.trainTypeFilters, row)
+);
+const handleToggleStationTier = (row: StationTrainFilterTierRow): void => {
+  toggleStationTrainFilterTier(props.trainTypeFilters, row);
+};
+const handleToggleStationPrefix = (row: StationTrainFilterTierRow, prefixKey: string): void => {
+  toggleStationTrainFilterPrefix(props.trainTypeFilters, row, prefixKey);
+};
 const visibleStationFilterGroups = computed(() => (
   getVisibleStationFilterGroups(props.tableInfo, stationQueryCityLines.value)
 ));

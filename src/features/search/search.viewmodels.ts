@@ -104,12 +104,12 @@ export function formatOperatingDateSummary(
       && operatingDates[total - 1] === availableDates[availableDates.length - 1],
   );
   if (isDaily && ranges.length === 1) {
-    return `${ranges[0]!}（共 ${total} 天，每日开行）`;
+    return `${ranges[0]!}（每日开行）`;
   }
   if (ranges.length <= 3) {
-    return `${ranges.join('、')}（共 ${total} 天）`;
+    return ranges.join('、');
   }
-  return `${ranges.slice(0, 3).join('、')} 等（共 ${total} 天）`;
+  return `${ranges.slice(0, 3).join('、')} 等`;
 }
 
 /**

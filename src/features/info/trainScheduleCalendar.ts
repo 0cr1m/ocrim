@@ -97,7 +97,7 @@ export function summarizeTrainOperatingPattern(
   const uniqueAvailable = Array.from(new Set(availableDates)).sort();
   const availableTotal = uniqueAvailable.length;
   if (availableTotal > 0 && total >= availableTotal) {
-    return `每日开行（${total}天）`;
+    return '每日开行';
   }
   if (total === 1) {
     return `仅 ${formatMonthDay(uniqueOperating[0]!)} 开行`;
@@ -108,7 +108,7 @@ export function summarizeTrainOperatingPattern(
   const spanDays = diffIsoDays(last, first) + 1;
 
   if (spanDays === total) {
-    return `${formatMonthDay(first)}–${formatMonthDay(last)} 每日（${total}天）`;
+    return `${formatMonthDay(first)}–${formatMonthDay(last)} 每日`;
   }
 
   if (spanDays >= 10 && total >= 4) {
@@ -123,19 +123,19 @@ export function summarizeTrainOperatingPattern(
     ));
     if (exactWeeklyMatch) {
       if (activeWeekdays.length === 7) {
-        return `${formatMonthDay(first)}–${formatMonthDay(last)} 每日（${total}天）`;
+        return `${formatMonthDay(first)}–${formatMonthDay(last)} 每日`;
       }
       const weekdayLabel = formatWeekdayPatternLabel(activeWeekdays);
       if (weekdayLabel) {
-        return `${weekdayLabel}（${total}天）`;
+        return weekdayLabel;
       }
     }
   }
 
-  if (availableTotal > 0) {
-    return `开行 ${total}/${availableTotal} 天`;
+  if (total === 2) {
+    return `${formatMonthDay(first)}、${formatMonthDay(last)} 开行`;
   }
-  return `共 ${total} 天开行`;
+  return `${formatMonthDay(first)}–${formatMonthDay(last)} 部分开行`;
 }
 
 function findNearestDate(target: string, candidates: readonly string[]): string {
