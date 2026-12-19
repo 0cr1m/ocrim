@@ -19,11 +19,15 @@ import {
   getHighlightLabelStylePlacement,
   HIGHLIGHT_LABEL_FONT,
 } from '../runtime/labelGeometry.ts';
+import {
+  computeTrainMarkerScale,
+  resolveTrainMarkerSpec,
+  type TrainMarkerState,
+} from './trainMarkerStyles.ts';
 
 const CARTO_BASEMAP_TILE_URL = 'https://basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}.png';
 const LOCATION_SPEED_BADGE_HEIGHT = 24;
 const LOCATION_SPEED_BADGE_OFFSET_Y = 23;
-const TRAIN_MARKER_SCALE = 15 / 48;
 const TRAIN_LABEL_OFFSET = 13;
 /** 站台只在缩放级别 15 及以上显示，避免远景出现密集色块。 */
 const PLATFORM_MAX_RESOLUTION = createXYZ().getResolution(15);
@@ -411,15 +415,24 @@ export class MapStyleFactory implements TrainStyles, LocationStyles {
      *   expandedStyles: Style[],
      * }}
      */
-  createTrainStyleBundle = (): TrainStyleBundle => {
+  createTrainStyleBundle = (markerState?: TrainMarkerState): TrainStyleBundle => {
+    const resolvedState: TrainMarkerState = markerState ?? {
+      highSpeed: true,
+      running: true,
+      highlighted: false,
+    };
+    const spec = resolveTrainMarkerSpec(resolvedState);
     const arrowIcon = new Icon({
-      src: 'img/train-position.svg',
+      src: spec.src,
       // 锚点沿线路中心；图形只画在朝向前方时的左半边。
       anchor: [0.5, 0.5],
       rotation: 0,
       rotateWithView: true,
-      scale: TRAIN_MARKER_SCALE,
+      scale: spec.baseScale,
     });
+    if (typeof Image !== 'undefined') {
+      arrowIcon.load();
+    }
     const arrowStyle = new Style({
       image: arrowIcon,
       zIndex: 61
@@ -444,24 +457,49 @@ export class MapStyleFactory implements TrainStyles, LocationStyles {
 
     return {
       arrowIcon,
+      arrowStyle,
       labelText,
       compactStyles: [arrowStyle],
       expandedStyles: [arrowStyle, textStyle],
+      variantKey: spec.variantKey,
+      baseScale: spec.baseScale,
+      highlighted: resolvedState.highlighted,
+      lastScale: spec.baseScale,
     };
   }
 
   /**
-     * 功能：更新列车朝向，将水平标签放在行进方向的左法线上。
+     * 功能：更新列车朝向、图标变体，并将水平标签放在行进方向的左法线上。
      * 副作用：直接修改样式实例内部状态。
-     * @param {{
-     *   arrowIcon: Icon,
-     *   labelText: Text,
-     * }} styleBundle
-     * @param {number} angle
-     * @param {string} text
-     * @returns {void}
      */
-  updateTrainStyleBundle = (styleBundle: TrainStyleBundle, angle: number, text: string): void => {
+  updateTrainStyleBundle = (
+    styleBundle: TrainStyleBundle,
+    angle: number,
+    text: string,
+    markerState?: TrainMarkerState,
+  ): void => {
+    if (markerState && styleBundle.arrowStyle) {
+      const spec = resolveTrainMarkerSpec(markerState);
+      if (spec.variantKey !== styleBundle.variantKey) {
+        const nextIcon = new Icon({
+          src: spec.src,
+          anchor: [0.5, 0.5],
+          rotation: angle,
+          rotateWithView: true,
+          scale: spec.baseScale,
+        });
+        if (typeof Image !== 'undefined') {
+          nextIcon.load();
+        }
+        styleBundle.arrowIcon = nextIcon;
+        styleBundle.arrowStyle.setImage(nextIcon);
+        styleBundle.variantKey = spec.variantKey;
+        styleBundle.baseScale = spec.baseScale;
+        styleBundle.lastScale = spec.baseScale;
+      }
+      styleBundle.highlighted = markerState.highlighted;
+    }
+
     const { arrowIcon, labelText } = styleBundle;
     arrowIcon.setRotation(angle);
     labelText.setText(text);
@@ -477,15 +515,8 @@ export class MapStyleFactory implements TrainStyles, LocationStyles {
   }
 
   /**
-     * 功能：生成列车图层样式函数，根据当前缩放决定是否显示文字。
+     * 功能：生成列车图层样式函数，根据当前缩放决定是否显示文字并响应缩放尺寸。
      * 副作用：读取要素 `hidden` 状态和外部提供的地图缩放级别。
-     * @param {{
-     *   compactStyles: Style[],
-     *   expandedStyles: Style[],
-     * }} styleBundle
-     * @param {number} textThreshold
-     * @param {() => number} [readZoom]
-     * @returns {(feature: import('ol/Feature').default) => Style[] | undefined}
      */
   trainStyle = (styleBundle: TrainStyleBundle, textThreshold: number, readZoom = () => 0) => (feature: { get: (key: string) => unknown }): Style[] | undefined => {
     if (feature.get('hidden')) {
@@ -494,6 +525,17 @@ export class MapStyleFactory implements TrainStyles, LocationStyles {
 
     const zoom = Number(readZoom());
     const safeZoom = Number.isFinite(zoom) ? zoom : 0;
+    if (styleBundle.baseScale !== undefined) {
+      const nextScale = computeTrainMarkerScale(
+        styleBundle.baseScale,
+        safeZoom,
+        Boolean(styleBundle.highlighted),
+      );
+      if (nextScale !== styleBundle.lastScale) {
+        styleBundle.arrowIcon.setScale(nextScale);
+        styleBundle.lastScale = nextScale;
+      }
+    }
     return safeZoom < textThreshold ? styleBundle.compactStyles : styleBundle.expandedStyles;
   }
 

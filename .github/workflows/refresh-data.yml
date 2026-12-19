@@ -133,6 +133,7 @@ jobs:
           APP_BASE_PATH: /
           SW_REQUIRE_OFFLINE_DATA: '1'
           VUE_APP_CARTO_BASEMAP_API_KEY: ${{ secrets.CARTO_BASEMAP_API_KEY }}
+          CLOUDFLARE_WEB_ANALYTICS_TOKEN: ${{ vars.CLOUDFLARE_WEB_ANALYTICS_TOKEN || '24af341eca544752b1b287ff16279b83' }}
         run: npm run build:nomap
 
       - name: Save the verified site

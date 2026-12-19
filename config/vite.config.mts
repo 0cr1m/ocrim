@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { ENV_DIRECTORY, WEB_BUILD_DIRECTORY, CACHE_DIRECTORY, STATIC_ASSETS_DIRECTORY, resolveRepositoryPaths } from './paths.mts';
 import { publishedDataPlugin } from './published-data.mts';
-import { resolveAppBasePath } from '../scripts/build-contract.mts';
+import {
+  injectCloudflareWebAnalytics,
+  resolveAppBasePath,
+  resolveCloudflareWebAnalyticsToken,
+} from '../scripts/build-contract.mts';
 import { createThirdPartyNoticesPlugins } from '../scripts/third-party-notices.mts';
 
 /**
@@ -54,6 +58,9 @@ export default defineConfig(({ mode, command }) => {
   const cartoBasemapKey = command === 'build'
     ? process.env.VUE_APP_CARTO_BASEMAP_API_KEY
     : loadEnv(mode, resolveRepositoryPaths().env, 'VUE_APP_CARTO_BASEMAP_API_KEY').VUE_APP_CARTO_BASEMAP_API_KEY;
+  const cloudflareAnalyticsToken = command === 'build'
+    ? resolveCloudflareWebAnalyticsToken(process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN)
+    : '';
   const notices = createThirdPartyNoticesPlugins(fileURLToPath(new URL('..', import.meta.url)), { staticResources: true, serviceWorker: true });
   return {
     base,
@@ -61,6 +68,14 @@ export default defineConfig(({ mode, command }) => {
     envDir: command === 'build' ? false : ENV_DIRECTORY,
     cacheDir: `${CACHE_DIRECTORY}/vite`,
     plugins: [vue(), publishedDataPlugin(), notices.main, {
+      name: 'cloudflare-web-analytics',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html: string): string {
+          return injectCloudflareWebAnalytics(html, cloudflareAnalyticsToken);
+        },
+      },
+    }, {
       name: 'raw-brotli-data',
       configureServer(server) {
         preserveBrotliData(server);
@@ -74,6 +89,7 @@ export default defineConfig(({ mode, command }) => {
       'process.env.NODE_ENV': JSON.stringify(command === 'build' ? 'production' : 'development'),
       'process.env.BASE_URL': JSON.stringify(base),
       'process.env.VUE_APP_CARTO_BASEMAP_API_KEY': JSON.stringify(cartoBasemapKey || ''),
+      'process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED': JSON.stringify(cloudflareAnalyticsToken ? 'true' : ''),
     },
     build: { outDir: WEB_BUILD_DIRECTORY, sourcemap: process.env.GENERATE_SOURCEMAP === 'true' },
   };

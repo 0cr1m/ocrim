@@ -1,5 +1,5 @@
 <template>
-  <div class="info-card">
+  <div class="info-card way-card">
     <InfoCardHeader
       row-class="way-card-header"
       :can-go-back="canGoInfoBack"
@@ -91,7 +91,7 @@
         </div>
       </div>
     </div>
-    <div class="info-card-item" v-if="trainDisplay.trainDirectionCounts.length || trainDisplay.trains.length">
+    <div class="info-card-item way-trains-section" v-if="trainDisplay.trainDirectionCounts.length || trainDisplay.trains.length">
       <div class="way-trains-header">
         <div class="way-trains-summary">
           <b>Trains</b>
@@ -120,7 +120,18 @@
              @mouseenter="trainTableMouseEnterHandler(train.trainId)"
              @mouseleave="trainTableMouseLeaveHandler()">
           <div class="way-train-main">
-            <a href="#" @click.prevent="showTrain(train.trainId, true)"><TrainNameText :name="train.name" /></a>
+            <a
+              href="#"
+              class="way-train-code"
+              :title="normalizeDisplayName(train.name)"
+              @click.prevent="showTrain(train.trainId, true)"
+            >
+              <span class="way-train-code-primary">{{ splitTrainCode(train.name).primary }}</span>
+              <span
+                v-if="splitTrainCode(train.name).secondary"
+                class="way-train-code-secondary"
+              >{{ splitTrainCode(train.name).secondary }}</span>
+            </a>
             <span v-if="showModel && train.type" class="way-train-model" :title="train.type">{{ train.type }}</span>
             <span v-if="showInterval" class="way-train-route">{{ normalizeDisplayName(train.from) }} - {{ normalizeDisplayName(train.to) }}</span>
           </div>
@@ -146,11 +157,10 @@ import { formatTime, reverseAngle, showAngle, showArrow, toFixed } from '../../.
 
 import { getRailwayBaseDisplayName, getRailwayServiceDisplayLabel } from '../../../presentation/railway.ts';
 
-import { normalizeDisplayName } from './infoCardViewHelpers.ts';
+import { normalizeDisplayName, splitTrainCode } from './infoCardViewHelpers.ts';
 
 import InfoCardHeader from './InfoCardHeader.vue';
 import QueryDatePill from '../../../shared/components/QueryDatePill.vue';
-import TrainNameText from './TrainNameText.vue';
 import type { InfoWayPayload } from '../../../presentation/infoTypes.ts';
 
 interface InfoWayCardProps {

@@ -74,6 +74,50 @@ export function resolveAppBasePath(value: string | undefined = process.env.APP_B
   return base;
 }
 
+const CLOUDFLARE_WEB_ANALYTICS_BEACON_URL = 'https://static.cloudflareinsights.com/beacon.min.js';
+const CLOUDFLARE_WEB_ANALYTICS_TOKEN_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+
+/**
+ * 功能：校验可选的 Cloudflare Web Analytics 令牌，未配置或设为 off 时禁用。
+ * 输入：CLOUDFLARE_WEB_ANALYTICS_TOKEN；输出：规范化后的令牌或空字符串。无副作用。
+ * 边界：仅允许安全令牌字符，拒绝空白、引号、尖括号等可能破坏 HTML/JSON 的输入。
+ */
+export function resolveCloudflareWebAnalyticsToken(
+  value: string | undefined = process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN,
+): string {
+  const token = (value || '').trim();
+  if (!token || token.toLowerCase() === 'off') return '';
+  if (!CLOUDFLARE_WEB_ANALYTICS_TOKEN_PATTERN.test(token)) {
+    throw new Error('CLOUDFLARE_WEB_ANALYTICS_TOKEN must be 8-128 ASCII letters, digits, "_" or "-" (or "off")');
+  }
+  return token;
+}
+
+/**
+ * 功能：按需在构建产物 index.html 的 </body> 前注入 Cloudflare Web Analytics 统计脚本。
+ * 输入：HTML 源码与令牌；输出：注入后的 HTML。无副作用。
+ * 边界：令牌为空时原样返回；严格校验令牌后写入单引号 JSON 属性，避免破坏标签结构。
+ */
+export function injectCloudflareWebAnalytics(html: string, rawToken: string): string {
+  const token = resolveCloudflareWebAnalyticsToken(rawToken);
+  if (!token) return html;
+  const beaconConfig = JSON.stringify({ token });
+  const scriptLine = `<script type="module" src="${CLOUDFLARE_WEB_ANALYTICS_BEACON_URL}" data-cf-beacon='${beaconConfig}'></script>`;
+  const closingBodyPattern = /([ \t]*)<\/body>/i;
+  if (closingBodyPattern.test(html)) {
+    return html.replace(
+      closingBodyPattern,
+      (_, indent: string) => (
+        `${indent}  <!-- Cloudflare Web Analytics -->\n`
+        + `${indent}  ${scriptLine}\n`
+        + `${indent}  <!-- End Cloudflare Web Analytics -->\n`
+        + `${indent}</body>`
+      ),
+    );
+  }
+  return `${html}\n<!-- Cloudflare Web Analytics -->\n${scriptLine}\n<!-- End Cloudflare Web Analytics -->\n`;
+}
+
 /**
  * 功能：创建单文件 Workbox SW 配置，资源 URL 统一使用部署基址。
  * 输入：构建目录、基址和 sourcemap 开关；输出：generateSW 的配置。无副作用。

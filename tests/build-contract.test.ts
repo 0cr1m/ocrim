@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   resolveAppBasePath,
+  resolveCloudflareWebAnalyticsToken,
+  injectCloudflareWebAnalytics,
   createServiceWorkerOptions,
   MAXIMUM_OFFLINE_FILE_BYTES,
   MAXIMUM_OFFLINE_TOTAL_BYTES,
@@ -78,9 +80,11 @@ test('offline build keeps one inline worker and waits for user activation within
 test('Vite development port, build constants and SW navigation share the configured subpath', async () => {
   const previousBase = process.env.APP_BASE_PATH;
   const previousCartoKey = process.env.VUE_APP_CARTO_BASEMAP_API_KEY;
+  const previousCloudflareToken = process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN;
   try {
     process.env.APP_BASE_PATH = '/config-test/';
     process.env.VUE_APP_CARTO_BASEMAP_API_KEY = 'config-test-key';
+    process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN = '24af341eca544752b1b287ff16279b83';
     assert.equal(typeof viteConfig, 'function');
     if (typeof viteConfig !== 'function') throw new Error('Expected a Vite configuration function');
     const config = await viteConfig({ command: 'serve', mode: 'development' });
@@ -92,23 +96,59 @@ test('Vite development port, build constants and SW navigation share the configu
     assert.equal(config.build?.outDir, 'build/web');
     assert.equal(config.define?.['process.env.BASE_URL'], JSON.stringify(config.base));
     assert.equal(config.define?.['process.env.VUE_APP_CARTO_BASEMAP_API_KEY'], JSON.stringify('config-test-key'));
+    assert.equal(config.define?.['process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED'], JSON.stringify(''));
     assert.equal(config.define?.['process.env.NODE_ENV'], JSON.stringify('development'));
     assert.deepEqual(Object.keys(config.define || {}).sort(), [
-      'process.env.BASE_URL', 'process.env.NODE_ENV', 'process.env.VUE_APP_CARTO_BASEMAP_API_KEY',
+      'process.env.BASE_URL',
+      'process.env.NODE_ENV',
+      'process.env.VUE_APP_CARTO_BASEMAP_API_KEY',
+      'process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED',
     ]);
     const production = await viteConfig({ command: 'build', mode: 'production' });
     assert.equal(production.envDir, false);
     assert.equal(production.define?.['process.env.VUE_APP_CARTO_BASEMAP_API_KEY'], JSON.stringify('config-test-key'));
+    assert.equal(production.define?.['process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED'], JSON.stringify('true'));
+    process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN = 'off';
+    const productionDisabledAnalytics = await viteConfig({ command: 'build', mode: 'production' });
+    assert.equal(productionDisabledAnalytics.define?.['process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED'], JSON.stringify(''));
     delete process.env.VUE_APP_CARTO_BASEMAP_API_KEY;
+    delete process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN;
     const productionWithoutKey = await viteConfig({ command: 'build', mode: 'production' });
     assert.equal(productionWithoutKey.define?.['process.env.VUE_APP_CARTO_BASEMAP_API_KEY'], JSON.stringify(''));
+    assert.equal(productionWithoutKey.define?.['process.env.VUE_APP_CLOUDFLARE_WEB_ANALYTICS_ENABLED'], JSON.stringify(''));
     assert.equal(createServiceWorkerOptions('/tmp/dist', config.base!).navigateFallback, '/config-test/index.html');
   } finally {
     if (previousBase === undefined) delete process.env.APP_BASE_PATH;
     else process.env.APP_BASE_PATH = previousBase;
     if (previousCartoKey === undefined) delete process.env.VUE_APP_CARTO_BASEMAP_API_KEY;
     else process.env.VUE_APP_CARTO_BASEMAP_API_KEY = previousCartoKey;
+    if (previousCloudflareToken === undefined) delete process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN;
+    else process.env.CLOUDFLARE_WEB_ANALYTICS_TOKEN = previousCloudflareToken;
   }
+});
+
+test('Cloudflare Web Analytics token validation and HTML injection stay opt-in and safe', () => {
+  assert.equal(resolveCloudflareWebAnalyticsToken(undefined), '');
+  assert.equal(resolveCloudflareWebAnalyticsToken('   '), '');
+  assert.equal(resolveCloudflareWebAnalyticsToken('OFF'), '');
+  assert.equal(
+    resolveCloudflareWebAnalyticsToken(' 24af341eca544752b1b287ff16279b83 '),
+    '24af341eca544752b1b287ff16279b83',
+  );
+  for (const invalid of ['short', 'bad token', '24af"341eca54', '<script>', "abc'def12345"]) {
+    assert.throws(() => resolveCloudflareWebAnalyticsToken(invalid), /CLOUDFLARE_WEB_ANALYTICS_TOKEN/);
+  }
+  const baseHtml = '<!DOCTYPE html>\n<html>\n  <body>\n    <div id="app"></div>\n  </body>\n</html>';
+  assert.equal(injectCloudflareWebAnalytics(baseHtml, ''), baseHtml);
+  assert.equal(injectCloudflareWebAnalytics(baseHtml, 'off'), baseHtml);
+  const injected = injectCloudflareWebAnalytics(baseHtml, '24af341eca544752b1b287ff16279b83');
+  assert.ok(
+    injected.includes(
+      '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\'{"token":"24af341eca544752b1b287ff16279b83"}\'></script>\n'
+      + '    <!-- End Cloudflare Web Analytics -->\n'
+      + '  </body>',
+    ),
+  );
 });
 
 // SFC 类型语法

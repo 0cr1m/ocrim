@@ -3,14 +3,76 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
-    <meta name="description" content="基于OSM的中国铁路可交互地图">
+    <title>OCRIM — Open China Railway Interactive Map | 中国铁路交互地图</title>
+    <meta name="description" content="Open China Railway Interactive Map (OCRIM) — OpenStreetMap-based interactive railway map and timetable explorer for China Railway (CR), Taiwan Railway (TR) and THSR, with route calculation, live train simulation and transfer planning. 开源中国铁路交互地图与时刻表分析工具。">
     <meta name="theme-color" content="#ffffff">
+    <link rel="canonical" href="https://0cr1m.github.io/">
     <link rel="icon" type="image/x-icon" sizes="64x64" href="%BASE_URL%img/favicon.ico">
-    <title>OCRIM</title>
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="OCRIM">
+    <meta property="og:title" content="OCRIM — Open China Railway Interactive Map | 中国铁路交互地图">
+    <meta property="og:description" content="Open-source interactive railway map and timetable explorer for China Railway (CR), Taiwan Railway (TR) and THSR based on OpenStreetMap.">
+    <meta property="og:url" content="https://0cr1m.github.io/">
+    <meta property="og:locale" content="zh_CN">
+    <meta property="og:locale:alternate" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="OCRIM — Open China Railway Interactive Map">
+    <meta name="twitter:description" content="Open-source interactive railway map and timetable explorer for China Railway (CR), Taiwan Railway (TR) and THSR based on OpenStreetMap.">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "OCRIM — Open China Railway Interactive Map",
+        "alternateName": [
+          "OCRIM",
+          "Open China Railway Interactive Map",
+          "China Railway Interactive Map",
+          "中国铁路交互地图"
+        ],
+        "url": "https://0cr1m.github.io/",
+        "description": "Open-source interactive railway map and timetable explorer for China Railway (CR), Taiwan Railway (TR) and THSR based on OpenStreetMap, providing route estimation, line analysis, live train position simulation and transfer planning.",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "inLanguage": ["zh-CN", "en"],
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/licenses/MIT",
+        "sameAs": "https://github.com/0cr1m/ocrim"
+      }
+    </script>
+    <style>
+      .ocr-static-shell {
+        box-sizing: border-box;
+        max-width: 680px;
+        margin: 12vh auto 0;
+        padding: 24px;
+        color: #1e293b;
+        font: 14px/1.7 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .ocr-static-shell h1 {
+        margin: 0 0 12px;
+        font-size: 20px;
+        color: #0f172a;
+      }
+      .ocr-static-shell p {
+        margin: 0 0 10px;
+        color: #475569;
+      }
+    </style>
   </head>
   <body>
-    <noscript><strong>OCRIM 需要启用 JavaScript 才能运行。</strong></noscript>
-    <div id="app"></div>
+    <div id="app">
+      <main class="ocr-static-shell">
+        <h1>OCRIM — Open China Railway Interactive Map</h1>
+        <p>
+          OCRIM（Open China Railway Interactive Map）是一个开源的交互式铁路地图，面向中国大陆与台湾地区路网，提供路径推测、线路分析、车次/车站查询、列车位置模拟与中转计算。核心数据仅基于 OpenStreetMap 与列车时刻表，所有计算均在浏览器本地完成，加载后可离线运行。
+        </p>
+        <p lang="en">
+          An open-source interactive railway map and timetable explorer for China Railway (CR), Taiwan Railway (TR), and Taiwan High Speed Rail (THSR) built on OpenStreetMap. Explore railway lines, speed limits, train schedules, estimated routes, live train positions, and transfer plans directly in your browser with offline support.
+        </p>
+        <noscript><p><strong>OCRIM 需要启用 JavaScript 才能运行。 / Please enable JavaScript to use the interactive map.</strong></p></noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -49,7 +49,9 @@
 | `src/features/search/useSearchPanelModel.ts` | 搜索/换乘表单 ref、弹层状态、领域查询动作 | 搜索面板显式动作集合（打开、关闭、统一搜索、随机车次、换乘提交） | 更新搜索弹层、详情面板切换状态与表单内容 |
 | `src/features/transfer/useTransferActions.ts` | `core` service slot、换乘输入 ref、统一展示能力 | 中转计算、悬停预览、全天到达时间的进度与分段方案 | 更新地图和详情，调用 minimalTransferTimeAsync 分批计算，管理取消与过期结果 |
 | `src/features/transfer/arrivalTimeChart.ts` | Core 返回的全天最早到达时间分段与行程 | 含等待的耗时曲线、选中分钟的到达时间与换乘时间轴 | 无 |
-| `src/app/components/TrainStatisticsPanel.vue` | 当前只读时刻表、对话框显隐状态与地图署名容器 | 车次分类、车站与区间排行，选择车站或车次的事件 | 打开面板时调用 analyzeTrainStatistics，记录滚动位置 |
+| `src/features/search/components/TrainStatisticsTab.vue` | 当前只读时刻表、车次服务筛选分组及悬停/选中回调 | 网络车次分类、1–10000 车次号点阵、车站与区间排行及悬停/选中事件 | 打开页签时调用 analyzeTrainStatistics，悬停行或点阵时触发地图高亮预览 |
+| `src/features/search/trainNumberMatrix.ts` | 时刻表车次集合与服务分组/前缀筛选条件 | 1–10000 车次编号点阵索引、命中统计与悬停编号解析结果 | 无（纯函数） |
+| `src/map/styles/trainMarkerStyles.ts` | 车种高速标识、运行/停站状态、缩放级别与单车高亮状态 | 预渲染 PNG 列车图标规格与缩放系数 | 无（纯函数） |
 | `src/features/search/filterPresets.ts` | 无 | 筛选预设对象工厂（基础类型/网络类型） | 无（纯函数） |
 | `src/map/config/runtimeConfig.ts` | 终端形态 | 纯配置类型和独立的默认值 | 无（对象创建） |
 | `src/data/DataLoader.ts` | OSM/Train 压缩资源、可替换传输与 AbortSignal | 直接返回的 `core` 运行时与资源加载入口（加载器不持有 core） | 网络请求、解压与发布格式解析 |
@@ -89,7 +91,7 @@
 | `src/platform/playbackEnvironment.ts` | 浏览器时钟、页面显隐与 interval | 可按运行时替换的播放时钟、显隐和调度能力 | 调用时读取平台、调度周期回调或监听显隐；取消函数释放监听和 timer |
 | `src/presentation/transferTypes.ts` | TypeScript 类型声明 | 换乘时间轴展示类型 | 无 |
 | `src/presentation/infoTypes.ts` | core 与共用展示类型 | 信息面板载荷及其子视图类型 | 无 |
-| `src/app/components/DataSourcesPanel.vue` | 只读时刻表、合成数据标记与统计对话框显隐模型 | 数据来源与许可弹窗、许可/第三方声明链接及列车统计入口 | 监听地图署名容器并挂载入口按钮，管理模态 dialog 打开与关闭 |
+| `src/app/components/DataSourcesPanel.vue` | 合成数据标记与地图署名容器 | 关于OCRIM 弹窗、项目简介、数据来源与许可及第三方声明链接 | 监听地图署名容器并挂载入口按钮，管理模态 dialog 打开与关闭 |
 | `src/app/components/TrainLoadingNotice.vue` | 后台车次加载状态与重试回调 | 搜索区下方的非阻塞车次加载与错误重试提示条 | 无（通过回调触发局部重试或刷新） |
 | `src/data/browser/trainDataWorker.ts` | 压缩车次字节、资源路径、解析阶段回调与 AbortSignal | 经确认握手还原的原始车次对象（不支持 Worker 或构造失败时返回 undefined 回退主线程） | 启动并回收模块 Worker，使用协作调度分批合并回传数据 |
 | `src/data/browser/trainData.worker.ts` | 主线程传输的压缩车次缓冲与资源路径 | Brotli 解压、发布解码、坐标平铺后的有界数据分片消息 | 在 Worker 线程动态加载 `brotli-dec-wasm/web` 并通过 `postMessage` 与主线程握手 |

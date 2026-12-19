@@ -350,9 +350,48 @@
 }
 
 .info-cards-root .way-trains-list {
-  max-height: 300px;
-  overflow-y: auto;
   margin-top: 8px;
+}
+
+@media (min-width: 768px) and (min-height: 480px) {
+  .info-cards-root .info-cards-scroll:has(> .way-card) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .info-cards-root .way-card {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+    padding-bottom: 12px;
+  }
+
+  .info-cards-root .way-card > :not(.way-trains-section) {
+    flex: 0 0 auto;
+  }
+
+  .info-cards-root .way-trains-section {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .info-cards-root .way-trains-section > .way-trains-header {
+    flex: 0 0 auto;
+  }
+
+  .info-cards-root .way-trains-list {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-right: 4px;
+    scrollbar-width: thin;
+  }
 }
 
 .info-cards-root .way-train-item {
@@ -391,26 +430,37 @@
   overflow: hidden;
 }
 
-.info-cards-root .way-train-main > a {
-  display: block;
+.info-cards-root .way-train-code {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  max-width: 100%;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.info-cards-root .way-train-code-primary {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.info-cards-root .way-train-code-secondary {
   flex: 0 1 auto;
   min-width: 0;
-  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.info-cards-root .way-train-main > a wbr,
 .info-cards-root .showstation-card-code a wbr,
 .info-cards-root .showstation-center-badge a wbr {
   display: none;
 }
 
 .info-cards-root .way-train-model {
-  flex: 0 1 auto;
+  flex: 0 2 auto;
   min-width: 0;
-  max-width: 32%;
+  max-width: 30%;
   overflow: hidden;
   color: #64748b;
   font-size: 11px;
@@ -421,7 +471,7 @@
 }
 
 .info-cards-root .way-train-route {
-  flex: 1 1 auto;
+  flex: 1 3 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

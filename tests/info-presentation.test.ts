@@ -12,8 +12,14 @@ import type {
 } from '../src/presentation/infoTypes.ts';
 import { useSearchOverlayViewModel } from '../src/features/search/useSearchOverlayViewModel.ts';
 import { useSearchPanelModel } from '../src/features/search/useSearchPanelModel.ts';
+import { createCoreFromOsmData, replaceTrainsAsync } from '../core/index.ts';
 import type { TrainRecord, TransferResultItem } from '../core/types.ts';
-import { hasTimelineTime, isOriginOnlyStationRow, isTerminalOnlyStationRow } from '../src/features/info/components/infoCardViewHelpers.ts';
+import {
+  hasTimelineTime,
+  isOriginOnlyStationRow,
+  isTerminalOnlyStationRow,
+  splitTrainCode,
+} from '../src/features/info/components/infoCardViewHelpers.ts';
 import {
   buildTimelineDisplayItems,
   toggleTimelineExpansion,
@@ -573,4 +579,96 @@ test('history presentation rebuilds a way detail at its saved coordinate without
   }
   assert.deepEqual(payload.tags, {});
   assert.deepEqual(events, ['reset', 10, 'refresh']);
+});
+
+test('restoring a train detail re-hides other live trains while inactive or cleared views restore all live trains', async () => {
+  const core = createCoreFromOsmData({
+    ways: [{
+      tags: { name: '测试线' }, len: 1, endpos: [[0, 0], [1, 180]],
+      ways: [{ nodes: [0, 0, 10000, 0] }],
+    }],
+    stations: {
+      'CR:甲': { id: 'CR:甲', name: '甲', pos: [0, 0], nodes: [0] },
+      'CR:乙': { id: 'CR:乙', name: '乙', pos: [1000, 0], nodes: [1] },
+    },
+  });
+  await replaceTrainsAsync(core, {
+    'CR:G1': {
+      id: 'CR:G1', name: 'G1', network: 'CR',
+      stops: [
+        { stationId: 'CR:甲', station: '甲', arrive: 60, leave: 60 },
+        { stationId: 'CR:乙', station: '乙', arrive: 120, leave: 120 },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]], dists: [1] },
+    },
+  });
+  let highlightedTrainId: string | null = null;
+  let refreshCount = 0;
+  const map: MapPresentationPort = {
+    presentSelection: () => undefined,
+    highlightWay: () => undefined,
+    highlightTrainArrivalRange: () => 0,
+    softenHighlight: () => {
+      highlightedTrainId = null;
+      return true;
+    },
+    refresh: () => undefined,
+    placeTexts: () => undefined,
+    resetHighlight: () => {
+      highlightedTrainId = null;
+    },
+  };
+  const trainLayer = {
+    isVisible: () => true,
+    setHighlightedTrain: (trainId: string) => { highlightedTrainId = trainId; },
+    clearHighlightedTrain: () => { highlightedTrainId = null; },
+    refreshCurrentFrame: () => { refreshCount += 1; },
+  };
+  const selectionPresentation = createSelectionPresentation({ coreService: { get: () => core }, mapService: { get: () => map } });
+  const presenter = createInfoPresentation({
+    coreService: { get: () => core },
+    selectionPresentation,
+    trainLayerService: { get: () => trainLayer },
+  });
+
+  // 模拟点击地图清空强高亮后，再点击车次号恢复高亮：应重新隐藏其他列车
+  map.softenHighlight();
+  assert.equal(highlightedTrainId, null);
+  const activeTrainPayload: InfoTrainPayload = {
+    mode: 'train',
+    trainId: 'CR:G1',
+    trainName: 'G1',
+    trainTypeLabel: '高速',
+    schedule: [],
+    sumdist: '1',
+    duration: '1小时',
+    durationShort: '1小时',
+    route: [[], [], []],
+    routeDetailLevel: 1,
+    routePaths: [[[0, 2], [0, 0], [1, 2]]],
+    stopsList: ['CR:甲', 'CR:乙'],
+    showDirectionArrow: true,
+  };
+  presenter.restoreInfo(activeTrainPayload);
+  assert.equal(highlightedTrainId, 'CR:G1');
+  assert.equal(refreshCount, 1);
+
+  // 非当日开行的其他时刻表版本不应把全图列车清空
+  presenter.restoreInfo({ ...activeTrainPayload, trainId: 'CR:G1@2026-10-16' });
+  assert.equal(highlightedTrainId, null);
+  assert.equal(refreshCount, 2);
+
+  // 关闭详情清理选择时恢复显示全部列车
+  presenter.restoreInfo(activeTrainPayload);
+  assert.equal(highlightedTrainId, 'CR:G1');
+  presenter.clearSelection();
+  assert.equal(highlightedTrainId, null);
+  assert.equal(refreshCount, 4);
+});
+
+test('splitTrainCode separates the primary train number before the first slash', () => {
+  assert.deepEqual(splitTrainCode('G899'), { primary: 'G899', secondary: '' });
+  assert.deepEqual(splitTrainCode('G3688/G3685'), { primary: 'G3688', secondary: '/G3685' });
+  assert.deepEqual(splitTrainCode('D6361/D6364/D6365'), { primary: 'D6361', secondary: '/D6364/D6365' });
+  assert.deepEqual(splitTrainCode(''), { primary: '', secondary: '' });
 });

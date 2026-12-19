@@ -543,10 +543,11 @@ onBeforeUnmount(() => {
   .date-picker-panel.is-anchor-train {
     position: fixed;
     top: max(72px, 14vh);
-    left: 50%;
-    right: auto;
+    left: calc(12px + var(--safe-area-left));
+    right: calc(12px + var(--safe-area-right));
     bottom: auto;
-    transform: translateX(-50%);
+    margin-inline: auto;
+    transform: none;
     z-index: 2400;
     width: min(320px, calc(100vw - 24px - var(--safe-area-left) - var(--safe-area-right)));
   }

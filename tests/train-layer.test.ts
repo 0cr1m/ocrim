@@ -8,6 +8,7 @@ import Style from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
 import { createCoreFromOsmData, replaceTrainsAsync, type CoreRuntime } from '../core/index.ts';
 import { MapStyleFactory } from '../src/map/styles/styleFactory.ts';
+import { computeTrainMarkerScale, resolveTrainMarkerSpec } from '../src/map/styles/trainMarkerStyles.ts';
 import { TrainLayerController } from '../src/map/controllers/trainLayerController.ts';
 import { createBrowserPlaybackEnvironment } from '../src/platform/playbackEnvironment.ts';
 import { createTrainLayerTicker } from '../src/map/runtime/trainLayerTicker.ts';
@@ -23,19 +24,37 @@ async function createTrainLayerCore(): Promise<CoreRuntime> {
     stations: {
       'CR:甲': { id: 'CR:甲', name: '甲', pos: [0, 0], nodes: [0] },
       'CR:乙': { id: 'CR:乙', name: '乙', pos: [1000, 0], nodes: [1] },
+      'TR:台北': { id: 'TR:台北', name: '台北', pos: [0, 0], nodes: [0] },
+      'TR:板桥': { id: 'TR:板桥', name: '板桥', pos: [1000, 0], nodes: [1] },
+      'THSR:台北': { id: 'THSR:台北', name: '台北', pos: [0, 0], nodes: [0] },
+      'THSR:板桥': { id: 'THSR:板桥', name: '板桥', pos: [1000, 0], nodes: [1] },
     },
   });
-  const records: Array<[string, number, number]> = [
-    ['CR:G1', 0, 100], ['CR:G2', 200, 300], ['CR:K3', 0, 3 * 1440 + 100],
+  const records: Array<[string, number, number, string?, ('CR' | 'TR' | 'THSR')?]> = [
+    ['CR:G1', 0, 100],
+    ['CR:G2', 200, 300, 'CR400BF-Z'],
+    ['CR:D5', 200, 300, 'CR200J'],
+    ['CR:Z4', 200, 300, '25T'],
+    ['TR:408', 200, 300, '新自強', 'TR'],
+    ['THSR:0123', 200, 300, '700T', 'THSR'],
+    ['CR:K3', 0, 3 * 1440 + 100],
   ];
-  await replaceTrainsAsync(core, Object.fromEntries(records.map(([id, from, to]) => [id, {
-    id, name: String(id).slice(3), network: 'CR', labelPrefix: `${id} 甲 -> 乙\n`,
-    stops: [
-      { stationId: 'CR:甲', station: '甲', arrive: from, leave: from },
-      { stationId: 'CR:乙', station: '乙', arrive: to, leave: to },
-    ],
-    route: { paths: [[[0, 2], [0, 0], [1, 2]]] as const, dists: [1] },
-  }])));
+  await replaceTrainsAsync(core, Object.fromEntries(records.map(([id, from, to, type, network = 'CR']) => {
+    const startStation = network === 'CR' ? { id: 'CR:甲', name: '甲' } : { id: `${network}:台北`, name: '台北' };
+    const endStation = network === 'CR' ? { id: 'CR:乙', name: '乙' } : { id: `${network}:板桥`, name: '板桥' };
+    return [id, {
+      id,
+      name: id.slice(id.indexOf(':') + 1),
+      network,
+      ...(type ? { type } : {}),
+      labelPrefix: `${id} ${startStation.name} -> ${endStation.name}\n`,
+      stops: [
+        { stationId: startStation.id, station: startStation.name, arrive: from, leave: from },
+        { stationId: endStation.id, station: endStation.name, arrive: to, leave: to },
+      ],
+      route: { paths: [[[0, 2], [0, 0], [1, 2]]] as const, dists: [1] },
+    }];
+  })));
   return core;
 }
 
@@ -88,13 +107,40 @@ test('unknown highlighted IDs hide prior features and clearing the filter restor
   ]);
 });
 
-test('inactive trains do not construct labels while active train labels retain arrow normalization', async () => {
+test('inactive trains do not construct labels while CR XGTKCSD and all TR train labels insert model type and THSR omits it', async () => {
   const core = await createTrainLayerCore();
   const controller = await createTrainLayerHarness(core);
   controller.updateTrainFeatures(50);
   assert.equal(controller.trainFeatures.get('CR:G1@0')?.lastText, 'G1\n甲 → 乙\n[乙 01:40到]');
+  assert.equal(controller.trainFeatures.get('CR:K3@0')?.lastText, 'K3\n甲 → 乙\n[乙 01:40到]');
   assert.equal(controller.trainFeatures.has('CR:G2@0'), false);
   assert.equal(controller.trainFeatures.size, 5);
+
+  controller.updateTrainFeatures(250);
+  assert.equal(controller.trainFeatures.get('CR:G2@0')?.lastText, 'G2\n甲 → 乙\nCR400BF-Z\n[乙 05:00到]');
+  assert.equal(controller.trainFeatures.get('CR:D5@0')?.lastText, 'D5\n甲 → 乙\nCR200J\n[乙 05:00到]');
+  assert.equal(controller.trainFeatures.get('CR:Z4@0')?.lastText, 'Z4\n甲 → 乙\n[乙 05:00到]');
+  assert.equal(controller.trainFeatures.get('TR:408@0')?.lastText, '408\n台北 → 板桥\n新自強\n[板桥 05:00到]');
+  assert.equal(controller.trainFeatures.get('THSR:0123@0')?.lastText, '0123\n台北 → 板桥\n[板桥 05:00到]');
+});
+
+test('beacon train marker specs distinguish service speed, running state, zoom and highlight scaling', () => {
+  const hsRun = resolveTrainMarkerSpec({ highSpeed: true, running: true, highlighted: false });
+  const localRun = resolveTrainMarkerSpec({ highSpeed: false, running: true, highlighted: false });
+  const hsStop = resolveTrainMarkerSpec({ highSpeed: true, running: false, highlighted: false });
+  const localStop = resolveTrainMarkerSpec({ highSpeed: false, running: false, highlighted: false });
+
+  assert.equal(hsRun.src, 'img/train-markers/beacon-hs-run.png');
+  assert.equal(localRun.src, 'img/train-markers/beacon-local-run.png');
+  assert.equal(hsStop.src, 'img/train-markers/beacon-hs-stop.png');
+  assert.equal(localStop.src, 'img/train-markers/beacon-local-stop.png');
+
+  const lowZoomScale = computeTrainMarkerScale(hsRun.baseScale, 6, false);
+  const midZoomScale = computeTrainMarkerScale(hsRun.baseScale, 8.5, false);
+  const highZoomScale = computeTrainMarkerScale(hsRun.baseScale, 13, false);
+  const highlightedScale = computeTrainMarkerScale(hsRun.baseScale, 8.5, true);
+  assert.ok(lowZoomScale < midZoomScale && midZoomScale < highZoomScale);
+  assert.ok(highlightedScale > midZoomScale);
 });
 
 

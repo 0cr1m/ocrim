@@ -83,7 +83,7 @@
         <p class="loading-train-estimate">
           <strong class="train-estimate-advisory">列车轨迹和位置按线路与时刻表推算。<br />可能有误，仅供参考，以铁路官方为准。</strong>
         </p>
-        <button type="button" class="loading-sources-button" @click="dataSourcesPanelRef?.open()">数据来源与许可</button>
+        <button type="button" class="loading-sources-button" @click="dataSourcesPanelRef?.open()">关于OCRIM</button>
       </template>
     </GlobalLoadingOverlay>
     <TransferArrivalDialog v-if="arrivalTimeState.result" :result="arrivalTimeState.result" @close="dismissArrivalTime" />
@@ -289,7 +289,7 @@ const {
     focusInput: searchSession.focusInput,
   },
   routeDetailLevel,
-  ...createInfoPresentation({ coreService, selectionPresentation }),
+  ...createInfoPresentation({ coreService, selectionPresentation, trainLayerService }),
 });
 
 const searchActions = useSearchActions({

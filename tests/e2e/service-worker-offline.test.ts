@@ -622,16 +622,19 @@ async function verifyDataSourcesPanel(page: Page): Promise<void> {
   assert.equal(attribution.canCollapse, true);
   assert.equal(await page.$eval(toggleSelector, element => element.getAttribute('aria-expanded')), 'true');
   const creditRow = await page.$eval('.data-sources-trigger', element => {
-    const licenses = element.getBoundingClientRect();
+    const about = element.getBoundingClientRect();
     const attribution = element.closest('.ol-attribution')!;
-    const source = attribution.querySelector('.attribution-github-link')!.getBoundingClientRect();
     const carto = attribution.querySelector('a[href="https://carto.com/attribution/"]')!.getBoundingClientRect();
     return {
-      inOrder: source.left >= carto.right && licenses.left >= source.right,
-      sameRow: [source, licenses].every(item => item.top <= carto.bottom && item.bottom >= carto.top),
+      label: element.textContent?.trim() || '',
+      hasExternalSourceLink: Boolean(attribution.querySelector('.attribution-github-link')),
+      inOrder: about.left >= carto.right,
+      sameRow: about.top <= carto.bottom && about.bottom >= carto.top,
     };
   });
-  assert.equal(creditRow.inOrder && creditRow.sameRow, true, 'CARTO、源码和来源与许可应按顺序同行');
+  assert.equal(creditRow.label, '关于OCRIM', '右下角入口文案应为关于OCRIM');
+  assert.equal(creditRow.hasExternalSourceLink, false, '源码链接应收纳到关于OCRIM弹窗内');
+  assert.equal(creditRow.inOrder && creditRow.sameRow, true, 'CARTO 与关于OCRIM应按顺序同行');
   assert.equal(await page.$eval('.data-sources-trigger', element => {
     const bounds = element.getBoundingClientRect();
     return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === element;
@@ -648,16 +651,18 @@ async function verifyDataSourcesPanel(page: Page): Promise<void> {
   }
   const sources = await page.$eval('#data-sources-dialog', element => ({
     text: element.textContent || '',
+    hasSourceCodeLink: Boolean(element.querySelector('a[href="https://github.com/0cr1m/ocrim"]')),
     logo: element.querySelector('img')?.getAttribute('src'),
     legalLinks: [...element.querySelectorAll<HTMLAnchorElement>('a')]
       .filter(link => /(?:LICENSE|THIRD_PARTY_NOTICES)\.txt$/.test(link.pathname))
       .map(link => link.pathname),
   }));
+  assert.equal(sources.hasSourceCodeLink, true, '关于OCRIM弹窗应包含项目源码链接');
   const trainLabels = ['RailGo', '交通部TDX平臺', 'TRA', 'THSR'];
-  for (const label of ['MIT', 'CARTO', '定位', '缓存',
+  for (const label of ['关于OCRIM', '交互式铁路地图', 'MIT', 'CARTO', '定位', '缓存',
     syntheticOsm ? '合成演示数据' : 'ODbL',
     ...(syntheticTrains ? ['合成演示时刻表'] : trainLabels)]) {
-    assert.ok(sources.text.includes(label), `来源面板缺少 ${label}`);
+    assert.ok(sources.text.includes(label), `关于面板缺少 ${label}`);
   }
   if (syntheticOsm) assert.doesNotMatch(sources.text, /ODbL|Geofabrik/);
   if (syntheticTrains) {

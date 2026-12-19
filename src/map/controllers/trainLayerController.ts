@@ -14,7 +14,16 @@ import type { TrainPosition } from '../../../core/index.ts';
 import { TRAIN_LAYER_FRAME_INTERVAL_MS } from '../config/runtimeConfig.ts';
 import { createBrowserPlaybackEnvironment, type PlaybackClock } from '../../platform/playbackEnvironment.ts';
 import { formatChineseWeekday, formatIsoDateShort } from '../../shared/formatters.ts';
+import type { TrainMarkerState } from '../styles/trainMarkerStyles.ts';
 const TRAIN_LAYER_FEATURE_RETENTION_MS = 15 * 1000;
+const TRAIN_MODEL_LABEL_PREFIXES = new Set(['X', 'G', 'T', 'K', 'C', 'S', 'D']);
+
+function shouldShowTrainModelInLabel(train: { name: string; network?: string }): boolean {
+  if (train.network === 'TR') return true;
+  if (train.network === 'THSR') return false;
+  const firstCode = train.name.split('/')[0]?.trim() ?? '';
+  return firstCode.length > 0 && TRAIN_MODEL_LABEL_PREFIXES.has(firstCode.charAt(0).toUpperCase());
+}
 
 /** 列车点位频繁移动，绘制时一次性筛选视口范围，省去每个点的空间索引更新。 */
 class TrainPositionSource extends VectorSource {
@@ -68,6 +77,7 @@ interface TrainFeatureState {
   hidden: boolean;
   lastAngle: number;
   lastText: string;
+  lastMarkerKey: string;
   lastSeenAt: number;
   hiddenAt: number | null;
 }
@@ -77,6 +87,8 @@ interface ActiveTrainState {
   y: number;
   angle: number;
   text: string;
+  markerState: TrainMarkerState;
+  markerKey: string;
 }
 
 /**
@@ -638,6 +650,8 @@ export class TrainLayerController {
     const trainsMap = core?.trains?.trainsMap;
     if (!trainsMap) return;
 
+    const isSingleHighlighted = Boolean(this.trainHighLight);
+
     const highlightedTrain = this.trainHighLight ? trainsMap.get(this.trainHighLight) : null;
     const trainEntries = this.trainHighLight
       ? highlightedTrain ? [[this.trainHighLight, highlightedTrain] as const] : []
@@ -649,15 +663,29 @@ export class TrainLayerController {
       if (schedule.length === 0) continue;
       const firstStop = schedule[0]!;
       const lastStop = schedule[schedule.length - 1]!;
-      const labelPrefix = `${getTrainDisplayName(train.name, train.numberFull)}\n${firstStop.station} → ${lastStop.station}\n`;
+      const isHighSpeed = train.highSpeed === 1;
+      const trainModelText = shouldShowTrainModelInLabel(train) && typeof train.type === 'string'
+        ? train.type.trim()
+        : '';
+      const trainModelLine = trainModelText ? `${trainModelText}\n` : '';
+      const labelPrefix = `${getTrainDisplayName(train.name, train.numberFull)}\n${firstStop.station} → ${lastStop.station}\n${trainModelLine}`;
 
       positions.forEach((position: TrainPosition) => {
         const id = `${trainId}@${position.date}`;
-        const trainState = {
+        const isRunning = position.status === 'r';
+        const markerState: TrainMarkerState = {
+          highSpeed: isHighSpeed,
+          running: isRunning,
+          highlighted: isSingleHighlighted,
+        };
+        const markerKey = `${isHighSpeed ? 1 : 0}:${isRunning ? 1 : 0}:${isSingleHighlighted ? 1 : 0}`;
+        const trainState: ActiveTrainState = {
           x: position.x,
           y: position.y,
           angle: Math.PI / 2 - position.arg,
           text: '',
+          markerState,
+          markerKey,
         };
 
         let text2: string;
@@ -702,6 +730,7 @@ export class TrainLayerController {
       }
     });
 
+    let needsLayerRedraw = false;
     activeTrainStates.forEach((trainState, id) => {
       const existingTrain = this.trainFeatures.get(id);
       if (existingTrain) {
@@ -714,26 +743,39 @@ export class TrainLayerController {
           existingTrain.hidden = false;
           existingTrain.hiddenAt = null;
         }
-        const styleChanged = existingTrain.lastAngle !== trainState.angle || existingTrain.lastText !== trainState.text;
+        const styleChanged = existingTrain.lastAngle !== trainState.angle
+          || existingTrain.lastText !== trainState.text
+          || existingTrain.lastMarkerKey !== trainState.markerKey;
         if (styleChanged) {
-          this.CF.updateTrainStyleBundle(styleBundle, trainState.angle, trainState.text);
+          this.CF.updateTrainStyleBundle(
+            styleBundle,
+            trainState.angle,
+            trainState.text,
+            trainState.markerState,
+          );
           existingTrain.lastAngle = trainState.angle;
           existingTrain.lastText = trainState.text;
+          existingTrain.lastMarkerKey = trainState.markerKey;
         }
 
         const geometry = feature.getGeometry();
         const coordinates = geometry?.getFlatCoordinates();
-        // 坐标变化会通知图层。停站或样式单独变化时按需通知一次。
+        // 坐标变化会通知图层；仅样式或显隐变化时合并到帧末单次触发图层重绘，避免上千次独立事件风暴。
         if (geometry && (coordinates?.[0] !== trainState.x || coordinates?.[1] !== trainState.y)) {
           geometry.setCoordinates([trainState.x, trainState.y]);
         } else if (wasHidden || styleChanged) {
-          feature.changed();
+          needsLayerRedraw = true;
         }
         return;
       }
 
-      const styleBundle = this.CF.createTrainStyleBundle();
-      this.CF.updateTrainStyleBundle(styleBundle, trainState.angle, trainState.text);
+      const styleBundle = this.CF.createTrainStyleBundle(trainState.markerState);
+      this.CF.updateTrainStyleBundle(
+        styleBundle,
+        trainState.angle,
+        trainState.text,
+        trainState.markerState,
+      );
       const feature = new Feature({
         geometry: new Point([trainState.x, trainState.y]),
         type: 'train',
@@ -753,6 +795,7 @@ export class TrainLayerController {
         hidden: false,
         lastAngle: trainState.angle,
         lastText: trainState.text,
+        lastMarkerKey: trainState.markerKey,
         lastSeenAt: now,
         hiddenAt: null,
       });
@@ -790,6 +833,8 @@ export class TrainLayerController {
 
     if (newFeatures.length > 0) {
       trainLayerSource?.addFeatures?.(newFeatures);
+    } else if (needsLayerRedraw) {
+      this.layer.changed();
     }
   }
 

@@ -158,10 +158,22 @@ const moduleSpecs: ModuleSpec[] = [
     sideEffects: '无',
   },
   {
-    file: 'app/components/TrainStatisticsPanel.vue',
-    input: '当前只读时刻表、对话框显隐状态与地图署名容器',
-    output: '车次分类、车站与区间排行，选择车站或车次的事件',
-    sideEffects: '打开面板时调用 analyzeTrainStatistics，记录滚动位置',
+    file: 'features/search/components/TrainStatisticsTab.vue',
+    input: '当前只读时刻表、车次服务筛选分组及悬停/选中回调',
+    output: '网络车次分类、1–10000 车次号点阵、车站与区间排行及悬停/选中事件',
+    sideEffects: '打开页签时调用 analyzeTrainStatistics，悬停行或点阵时触发地图高亮预览',
+  },
+  {
+    file: 'features/search/trainNumberMatrix.ts',
+    input: '时刻表车次集合与服务分组/前缀筛选条件',
+    output: '1–10000 车次编号点阵索引、命中统计与悬停编号解析结果',
+    sideEffects: '无（纯函数）',
+  },
+  {
+    file: 'map/styles/trainMarkerStyles.ts',
+    input: '车种高速标识、运行/停站状态、缩放级别与单车高亮状态',
+    output: '预渲染 PNG 列车图标规格与缩放系数',
+    sideEffects: '无（纯函数）',
   },
   {
     file: 'features/search/filterPresets.ts',
@@ -399,8 +411,8 @@ const moduleSpecs: ModuleSpec[] = [
   },
   {
     file: 'app/components/DataSourcesPanel.vue',
-    input: '只读时刻表、合成数据标记与统计对话框显隐模型',
-    output: '数据来源与许可弹窗、许可/第三方声明链接及列车统计入口',
+    input: '合成数据标记与地图署名容器',
+    output: '关于OCRIM 弹窗、项目简介、数据来源与许可及第三方声明链接',
     sideEffects: '监听地图署名容器并挂载入口按钮，管理模态 dialog 打开与关闭',
   },
   {

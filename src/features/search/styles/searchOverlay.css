@@ -1,5 +1,6 @@
 .search-collapsed-group {
   display: flex;
+  flex-shrink: 0;
   gap: 12px;
   align-items: flex-start;
   animation: fadeInScale 0.2s ease-out;

@@ -48,6 +48,22 @@ interface StationRowLike {
 export const normalizeDisplayName = (value: DisplayValue): string => getStationDisplayName(value);
 
 /**
+ * 功能：将车次号拆分为“首个斜杠前的主车次”与“斜杠及后续复车次”，以便窄行优先保全主车次完整显示。
+ * 副作用：无。
+ */
+export const splitTrainCode = (value: DisplayValue): { primary: string; secondary: string } => {
+  const normalized = normalizeDisplayName(value);
+  const slashIndex = normalized.indexOf('/');
+  if (slashIndex <= 0) {
+    return { primary: normalized, secondary: '' };
+  }
+  return {
+    primary: normalized.slice(0, slashIndex),
+    secondary: normalized.slice(slashIndex),
+  };
+};
+
+/**
  * 功能：判断时间轴时间值是否可以格式化展示，同时保留代表午夜的数值 `0`。
  * 副作用：无。
  * @param {string | number | null | undefined} value

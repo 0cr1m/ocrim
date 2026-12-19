@@ -394,10 +394,9 @@ body {
   transition: left 0.22s ease, bottom 0.18s ease;
 }
 
-@media (min-width: 768px) {
-  #map-container.has-info-panel .map-scale-slot {
-    left: calc(376px + var(--safe-area-left));
-  }
+#map-container.has-info-panel .map-scale-slot,
+#map-container:has(.floating-search-container.is-search-expanded) .map-scale-slot {
+  visibility: hidden;
 }
 
 @media (max-width: 767px) {
@@ -408,10 +407,6 @@ body {
 
   #map-container:has(.ol-control-time-subcontainer:not([style*="display: none"])) .map-scale-slot {
     bottom: calc(64px + var(--safe-area-bottom));
-  }
-
-  #map-container.has-info-panel .map-scale-slot {
-    visibility: hidden;
   }
 }
 
@@ -625,6 +620,7 @@ body:has(#data-sources-dialog[open]) .data-sources-trigger {
 .info-cards-container {
   position: relative;
   display: flex;
+  flex-direction: column;
   flex: 0 1 auto;
   min-height: 0;
   width: 340px;
@@ -636,13 +632,20 @@ body:has(#data-sources-dialog[open]) .data-sources-trigger {
   border: 1px solid rgba(255, 255, 255, 0.6);
   animation: panelExpand 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   margin-top: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 0;
 }
 
 /* 在地图底部为来源折叠控件保留空间。 */
 .floating-search-container .search-expanded-panel {
   max-height: calc(100vh - 76px);
   max-height: calc(100dvh - 76px - var(--safe-area-top) - var(--safe-area-bottom));
+}
+
+@media (min-width: 768px) {
+  .floating-search-container .search-expanded-panel {
+    max-height: calc(100vh - 40px);
+    max-height: calc(100dvh - 40px - var(--safe-area-top) - var(--safe-area-bottom));
+  }
 }
 
 /* Mobile adjustments for info cards */
