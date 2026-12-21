@@ -37,7 +37,7 @@
         </p>
 
         <p>
-          如有错误或建议，欢迎发邮件至 <a href="mailto:projectOCRIM@gmail.com">projectOCRIM@gmail.com</a> 反馈。
+          如有错误或建议，欢迎发邮件至 <a href="mailto:ocrim.app@gmail.com">ocrim.app@gmail.com</a> 反馈。
         </p>
 
         <p>
